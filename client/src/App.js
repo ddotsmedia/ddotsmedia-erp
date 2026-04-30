@@ -1272,6 +1272,557 @@ function Settings(){
   );
 }
 
+
+// ── Accounts Module ───────────────────────────────────────────────────────────
+function Accounts() {
+  const [tab, setTab] = useState('overview');
+  const tabs = [
+    ['overview','Overview'], ['pl','P&L Report'], ['balance','Balance Sheet'],
+    ['cashflow','Cash Flow'], ['aging','Aging Report'], ['journal','Journal'],
+    ['bank','Bank Recon'], ['budget','Budget'], ['chart','Chart of Accounts'],
+  ];
+  const COMPS = { overview: AccOverview, pl: ProfitLoss, balance: BalanceSheet,
+    cashflow: CashFlow, aging: AgingReport, journal: Journal,
+    bank: BankRecon, budget: Budget, chart: ChartOfAccounts };
+  const Comp = COMPS[tab] || AccOverview;
+  return (
+    <div>
+      <div className="tabs" style={{flexWrap:'wrap'}}>
+        {tabs.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+      </div>
+      <Comp/>
+    </div>
+  );
+}
+
+function AccOverview() {
+  const [pl, setPl] = useState(null);
+  const [cf, setCf] = useState(null);
+  const {result:ai,loading:aiL,run:runAI} = useAI('expense-analysis');
+  useEffect(()=>{
+    api('GET','/accounts/profit-loss').then(setPl).catch(()=>{});
+    api('GET','/accounts/cash-flow').then(setCf).catch(()=>{});
+  },[]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  return (
+    <div>
+      <div className="stat-grid">
+        {[
+          {l:'Revenue (YTD)',     v:aed(pl?.revenue),           c:'#14B8A6'},
+          {l:'Gross Profit',      v:aed(pl?.grossProfit),       c:'#22c55e'},
+          {l:'Net Profit',        v:aed(pl?.netProfit),         c:pl?.netProfit>=0?'#22c55e':'#ef4444'},
+          {l:'Net Margin',        v:`${pl?.netMargin||0}%`,     c:'#8b5cf6'},
+          {l:'Cash Inflow',       v:aed(cf?.inflow?.total),     c:'#22c55e'},
+          {l:'Cash Outflow',      v:aed(cf?.outflow?.total),    c:'#ef4444'},
+          {l:'Net Cash Flow',     v:aed(cf?.netCashFlow),       c:cf?.netCashFlow>=0?'#22c55e':'#ef4444'},
+          {l:'VAT Collected',     v:aed(pl?.vatCollected),      c:'#F59E0B'},
+        ].map((s,i)=>(
+          <div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{color:s.c,fontSize:16}}>{s.v||'—'}</div></div>
+        ))}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+        <div className="card">
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}}>
+            <h3 style={{margin:0}}>Expenses by Category</h3>
+            <button className="btn btn-ai btn-sm" onClick={()=>runAI({})} disabled={aiL}>✦ Analyse {aiL&&<Spinner/>}</button>
+          </div>
+          {(pl?.expenseByCategory||[]).map(e=>(
+            <div className="stat-mini" key={e.category}>
+              <span style={{fontSize:13}}>{e.category||'Other'}</span>
+              <span style={{color:'#ef4444',fontWeight:600}}>{aed(e.total)}</span>
+            </div>
+          ))}
+          <AIBox text={ai} loading={aiL}/>
+        </div>
+        <div className="card"><h3>Income Summary</h3>
+          {pl&&[
+            ['Revenue',          pl.revenue,       '#14B8A6'],
+            ['Cost of Goods',    -pl.costOfGoods,  '#ef4444'],
+            ['Gross Profit',     pl.grossProfit,   '#22c55e'],
+            ['Operating Expenses',-pl.expenses,    '#ef4444'],
+            ['Salaries',         -pl.salaries,     '#ef4444'],
+            ['Net Profit',       pl.netProfit,     pl.netProfit>=0?'#22c55e':'#ef4444'],
+          ].map(([l,v,c])=>(
+            <div className="stat-mini" key={l}>
+              <span style={{fontSize:13,color:'#94a3b8'}}>{l}</span>
+              <span style={{fontWeight:600,color:c}}>{aed(v)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProfitLoss() {
+  const now = new Date();
+  const [from,setFrom] = useState(`${now.getFullYear()}-01-01`);
+  const [to,setTo]     = useState(now.toISOString().split('T')[0]);
+  const [data,setData] = useState(null);
+  const {result:ai,loading:aiL,run:runAI} = useAI('dashboard-insights');
+  const load = () => api('GET',`/accounts/profit-loss?from=${from}&to=${to}`).then(setData).catch(()=>{});
+  useEffect(()=>{load();},[from,to]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  if (!data) return <div className="empty">Loading...</div>;
+  return (
+    <div>
+      <div className="toolbar">
+        <div className="form-group"><label>From</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} style={{width:160}}/></div>
+        <div className="form-group"><label>To</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} style={{width:160}}/></div>
+        <button className="btn btn-ai btn-sm" onClick={()=>runAI({revenue:data.revenue,expenses:data.expenses,netProfit:data.netProfit})} disabled={aiL}>✦ AI Insights {aiL&&<Spinner/>}</button>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+        <div className="card">
+          <h3>Profit & Loss — {data.period.from} to {data.period.to}</h3>
+          {[
+            {l:'Revenue',              v:data.revenue,       c:'#14B8A6', bold:false},
+            {l:'Cost of Goods Sold',   v:-data.costOfGoods,  c:'#ef4444', bold:false},
+            {l:'Gross Profit',         v:data.grossProfit,   c:'#22c55e', bold:true},
+            {l:`  Gross Margin`,       v:`${data.grossMargin}%`,c:'#64748b', bold:false},
+            {l:'Operating Expenses',   v:-data.expenses,     c:'#ef4444', bold:false},
+            {l:'Salaries & WPS',       v:-data.salaries,     c:'#ef4444', bold:false},
+            {l:'Net Profit / Loss',    v:data.netProfit,     c:data.netProfit>=0?'#22c55e':'#ef4444', bold:true},
+            {l:`  Net Margin`,         v:`${data.netMargin}%`,c:'#64748b', bold:false},
+          ].map(({l,v,c,bold})=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+              <span style={{fontSize:13,color:bold?'#fff':'#94a3b8',fontWeight:bold?600:400}}>{l}</span>
+              <span style={{fontWeight:bold?700:500,color:c}}>{typeof v==='string'?v:aed(v)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="card"><h3>Expense Breakdown</h3>
+          {(data.expenseByCategory||[]).map(e=>{
+            const pct = data.expenses>0?((e.total/data.expenses)*100).toFixed(0):0;
+            return <div key={e.category} style={{marginBottom:10}}>
+              <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:3}}>
+                <span style={{color:'#e2e8f0'}}>{e.category||'Other'}</span>
+                <span style={{color:'#ef4444'}}>{aed(e.total)}</span>
+              </div>
+              <div style={{height:4,background:'#1e293b',borderRadius:2}}>
+                <div style={{width:`${pct}%`,height:'100%',background:'#ef4444',borderRadius:2}}/>
+              </div>
+            </div>;
+          })}
+        </div>
+      </div>
+      <AIBox text={ai} loading={aiL}/>
+    </div>
+  );
+}
+
+function BalanceSheet() {
+  const [date,setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [data,setData] = useState(null);
+  useEffect(()=>{ api('GET',`/accounts/balance-sheet?date=${date}`).then(setData).catch(()=>{}); },[date]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  if(!data) return <div className="empty">Loading...</div>;
+  return (
+    <div>
+      <div className="toolbar">
+        <div className="form-group"><label>As of Date</label><input type="date" value={date} onChange={e=>setDate(e.target.value)} style={{width:180}}/></div>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+        <div className="card"><h3>Assets</h3>
+          {[
+            ['Accounts Receivable', data.assets.accountsReceivable, '#14B8A6'],
+            ['PDC Receivable',      data.assets.pdcReceivable,      '#F59E0B'],
+            ['Petty Cash',          data.assets.pettyCash,          '#22c55e'],
+            ['Inventory',           data.assets.inventory,          '#8b5cf6'],
+          ].map(([l,v,c])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+              <span style={{fontSize:13,color:'#94a3b8'}}>{l}</span>
+              <span style={{color:c,fontWeight:500}}>{aed(v)}</span>
+            </div>
+          ))}
+          <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',marginTop:4}}>
+            <span style={{fontWeight:700,color:'#fff'}}>Total Assets</span>
+            <span style={{fontWeight:700,color:'#14B8A6',fontSize:16}}>{aed(data.assets.total)}</span>
+          </div>
+        </div>
+        <div className="card"><h3>Liabilities & Equity</h3>
+          {[
+            ['Accounts Payable', data.liabilities.accountsPayable, '#ef4444'],
+            ['PDC Payable',      data.liabilities.pdcPayable,      '#f59e0b'],
+          ].map(([l,v,c])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+              <span style={{fontSize:13,color:'#94a3b8'}}>{l}</span>
+              <span style={{color:c,fontWeight:500}}>{aed(v)}</span>
+            </div>
+          ))}
+          <div style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #334155'}}>
+            <span style={{fontSize:13,color:'#94a3b8'}}>Total Liabilities</span>
+            <span style={{color:'#ef4444',fontWeight:600}}>{aed(data.liabilities.total)}</span>
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+            <span style={{fontSize:13,color:'#94a3b8'}}>Retained Earnings</span>
+            <span style={{color:'#22c55e',fontWeight:500}}>{aed(data.equity.retainedEarnings)}</span>
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',marginTop:4}}>
+            <span style={{fontWeight:700,color:'#fff'}}>Total Liab. + Equity</span>
+            <span style={{fontWeight:700,color:'#14B8A6',fontSize:16}}>{aed(data.liabilities.total+data.equity.total)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CashFlow() {
+  const now = new Date();
+  const [from,setFrom] = useState(`${now.getFullYear()}-01-01`);
+  const [to,setTo]     = useState(now.toISOString().split('T')[0]);
+  const [data,setData] = useState(null);
+  useEffect(()=>{ api('GET',`/accounts/cash-flow?from=${from}&to=${to}`).then(setData).catch(()=>{}); },[from,to]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  if(!data) return <div className="empty">Loading...</div>;
+  return (
+    <div>
+      <div className="toolbar">
+        <div className="form-group"><label>From</label><input type="date" value={from} onChange={e=>setFrom(e.target.value)} style={{width:160}}/></div>
+        <div className="form-group"><label>To</label><input type="date" value={to} onChange={e=>setTo(e.target.value)} style={{width:160}}/></div>
+      </div>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+        <div className="stat"><div className="label">Total Inflow</div><div className="value" style={{color:'#22c55e',fontSize:16}}>{aed(data.inflow.total)}</div></div>
+        <div className="stat"><div className="label">Total Outflow</div><div className="value" style={{color:'#ef4444',fontSize:16}}>{aed(data.outflow.total)}</div></div>
+        <div className="stat"><div className="label">Net Cash Flow</div><div className="value" style={{color:data.netCashFlow>=0?'#22c55e':'#ef4444',fontSize:16}}>{aed(data.netCashFlow)}</div></div>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+        <div className="card"><h3 style={{color:'#22c55e',marginBottom:14}}>Cash Inflows</h3>
+          {[['Customer Payments',data.inflow.payments],['Petty Cash Receipts',data.inflow.pettyReceipts]].map(([l,v])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+              <span style={{fontSize:13,color:'#94a3b8'}}>{l}</span>
+              <span style={{color:'#22c55e',fontWeight:500}}>{aed(v)}</span>
+            </div>
+          ))}
+          <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',fontWeight:700}}>
+            <span style={{color:'#fff'}}>Total</span><span style={{color:'#22c55e'}}>{aed(data.inflow.total)}</span>
+          </div>
+        </div>
+        <div className="card"><h3 style={{color:'#ef4444',marginBottom:14}}>Cash Outflows</h3>
+          {[['Expenses',data.outflow.expenses],['Salaries',data.outflow.salaries],['Petty Cash',data.outflow.pettyPayments]].map(([l,v])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #1e293b'}}>
+              <span style={{fontSize:13,color:'#94a3b8'}}>{l}</span>
+              <span style={{color:'#ef4444',fontWeight:500}}>{aed(v)}</span>
+            </div>
+          ))}
+          <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',fontWeight:700}}>
+            <span style={{color:'#fff'}}>Total</span><span style={{color:'#ef4444'}}>{aed(data.outflow.total)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgingReport() {
+  const [data,setData] = useState(null);
+  const {result:ai,loading:aiL,run:runAI} = useAI('draft-email');
+  useEffect(()=>{ api('GET','/accounts/aging').then(setData).catch(()=>{}); },[]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  if(!data) return <div className="empty">Loading...</div>;
+  const buckets = [
+    {key:'current',  label:'Current',    color:'#22c55e'},
+    {key:'days30',   label:'1-30 days',  color:'#F59E0B'},
+    {key:'days60',   label:'31-60 days', color:'#F97316'},
+    {key:'days90',   label:'61-90 days', color:'#ef4444'},
+    {key:'over90',   label:'90+ days',   color:'#7f1d1d'},
+  ];
+  return (
+    <div>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
+        {buckets.map(b=>(
+          <div className="stat" key={b.key}>
+            <div className="label">{b.label}</div>
+            <div className="value" style={{color:b.color,fontSize:15}}>{aed(data.totals[b.key])}</div>
+            <div style={{fontSize:11,color:'#64748b'}}>{data.buckets[b.key]?.length||0} invoices</div>
+          </div>
+        ))}
+      </div>
+      <div className="toolbar">
+        <span style={{color:'#64748b',fontSize:13}}>Total Outstanding: <strong style={{color:'#ef4444'}}>{aed(data.totals.grand)}</strong></span>
+        <button className="btn btn-ai btn-sm" onClick={()=>runAI({type:'payment_reminder',context:`Total outstanding AED ${data.totals.grand.toFixed(2)}, ${data.buckets.over90.length} invoices over 90 days`})} disabled={aiL}>✦ Draft Reminder {aiL&&<Spinner/>}</button>
+      </div>
+      {buckets.map(b=>(data.buckets[b.key]?.length>0)&&(
+        <div key={b.key} className="card" style={{padding:0,marginBottom:12}}>
+          <div style={{padding:'10px 16px',borderBottom:'1px solid #334155',display:'flex',alignItems:'center',gap:8}}>
+            <span style={{width:10,height:10,borderRadius:'50%',background:b.color,display:'inline-block'}}/>
+            <span style={{fontWeight:600,color:'#fff',fontSize:13}}>{b.label}</span>
+            <span style={{marginLeft:'auto',color:b.color,fontWeight:700}}>{aed(data.totals[b.key])}</span>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Invoice</th><th>Customer</th><th>Invoice Date</th><th>Due Date</th><th>Total</th><th>Outstanding</th><th>Days Overdue</th></tr></thead>
+            <tbody>{data.buckets[b.key].map(inv=>(
+              <tr key={inv.id}>
+                <td style={{color:'#14B8A6'}}>{inv.number}</td>
+                <td>{inv.customerName}</td>
+                <td>{new Date(inv.date).toLocaleDateString('en-AE')}</td>
+                <td style={{color:inv.daysOverdue>0?b.color:'#94a3b8'}}>{inv.dueDate?new Date(inv.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+                <td>AED {(inv.total||0).toFixed(2)}</td>
+                <td style={{color:b.color,fontWeight:600}}>AED {inv.outstanding.toFixed(2)}</td>
+                <td>{inv.daysOverdue>0?<span className="badge badge-red">{inv.daysOverdue}d</span>:<span className="badge badge-green">Current</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      ))}
+      {ai&&<div className="card"><AIBox text={ai}/></div>}
+    </div>
+  );
+}
+
+function Journal() {
+  const [entries,setEntries] = useState([]);
+  const [modal,setModal] = useState(false);
+  const [form,setForm] = useState({date:new Date().toISOString().split('T')[0],lines:[{accountCode:'',accountName:'',description:'',debit:0,credit:0},{accountCode:'',accountName:'',description:'',debit:0,credit:0}]});
+  const load=()=>api('GET','/accounts/journal').then(setEntries).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  function updateLine(i,k,v){const lines=[...form.lines];lines[i]={...lines[i],[k]:k==='debit'||k==='credit'?parseFloat(v)||0:v};setForm({...form,lines});}
+  function addLine(){setForm({...form,lines:[...form.lines,{accountCode:'',accountName:'',description:'',debit:0,credit:0}]});}
+  const totalDebit=form.lines.reduce((s,l)=>s+(l.debit||0),0);
+  const totalCredit=form.lines.reduce((s,l)=>s+(l.credit||0),0);
+  const balanced=Math.abs(totalDebit-totalCredit)<0.01;
+  async function save(){
+    try{await api('POST','/accounts/journal',form);setModal(false);load();}catch(e){alert(e.message);}
+  }
+  return (
+    <div>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Journal Entry</button>
+        <span style={{color:'#64748b',fontSize:12}}>{entries.length} entries</span>
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th>Number</th><th>Date</th><th>Description</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Status</th></tr></thead>
+        <tbody>{entries.map(e=>(
+          <tr key={e.id}>
+            <td style={{color:'#14B8A6'}}>{e.number}</td>
+            <td>{new Date(e.date).toLocaleDateString('en-AE')}</td>
+            <td>{e.description}</td>
+            <td style={{fontSize:11,color:'#64748b'}}>{e.reference}</td>
+            <td style={{color:'#22c55e'}}>{aed(e.totalDebit)}</td>
+            <td style={{color:'#ef4444'}}>{aed(e.totalCredit)}</td>
+            <td><StatusBadge status={e.status}/></td>
+          </tr>
+        ))}</tbody>
+      </table></div></div>
+      {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+        <div className="modal" style={{maxWidth:780}}>
+          <h2>New Journal Entry</h2>
+          <div className="form-grid" style={{marginBottom:16}}>
+            <div className="form-group"><label>Date</label><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+            <div className="form-group"><label>Reference</label><input value={form.reference||''} onChange={e=>setForm({...form,reference:e.target.value})}/></div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Account Code</th><th>Account Name</th><th>Description</th><th>Debit (AED)</th><th>Credit (AED)</th><th></th></tr></thead>
+            <tbody>{form.lines.map((l,i)=>(
+              <tr key={i}>
+                <td><input value={l.accountCode} onChange={e=>updateLine(i,'accountCode',e.target.value)} style={{width:80}}/></td>
+                <td><input value={l.accountName} onChange={e=>updateLine(i,'accountName',e.target.value)}/></td>
+                <td><input value={l.description} onChange={e=>updateLine(i,'description',e.target.value)}/></td>
+                <td><input type="number" value={l.debit||''} onChange={e=>updateLine(i,'debit',e.target.value)} style={{width:90}}/></td>
+                <td><input type="number" value={l.credit||''} onChange={e=>updateLine(i,'credit',e.target.value)} style={{width:90}}/></td>
+                <td>{form.lines.length>2&&<button className="btn btn-danger btn-sm" onClick={()=>{const lines=[...form.lines];lines.splice(i,1);setForm({...form,lines});}}>×</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:10}}>
+            <button className="btn btn-ghost btn-sm" onClick={addLine}>+ Add Line</button>
+            <div style={{fontSize:13,textAlign:'right'}}>
+              <span style={{marginRight:16}}>Debit: <strong style={{color:'#22c55e'}}>AED {totalDebit.toFixed(2)}</strong></span>
+              <span>Credit: <strong style={{color:'#ef4444'}}>AED {totalCredit.toFixed(2)}</strong></span>
+              {!balanced&&<div style={{color:'#ef4444',fontSize:12,marginTop:4}}>⚠ Entry not balanced</div>}
+              {balanced&&<div style={{color:'#22c55e',fontSize:12,marginTop:4}}>✓ Balanced</div>}
+            </div>
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:16}}>
+            <button className="btn btn-primary" onClick={save} disabled={!balanced}>Post Entry</button>
+            <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+function BankRecon() {
+  const [data,setData] = useState({transactions:[],reconciledBalance:0});
+  const [modal,setModal] = useState(false);
+  const [form,setForm] = useState({type:'debit'});
+  const load=()=>api('GET','/accounts/bank-recon').then(setData).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function save(){try{await api('POST','/accounts/bank-recon',form);setModal(false);setForm({type:'debit'});load();}catch(e){alert(e.message);}}
+  async function reconcile(id){try{await api('PATCH',`/accounts/bank-recon/${id}/reconcile`);load();}catch(e){alert(e.message);}}
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const unreconciled = (data.transactions||[]).filter(t=>!t.reconciled);
+  const unreconciledBalance = unreconciled.reduce((s,t)=>s+(t.type==='credit'?t.amount:-t.amount),0);
+  return (
+    <div>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+        <div className="stat"><div className="label">Reconciled Balance</div><div className="value" style={{color:'#22c55e',fontSize:16}}>{aed(data.reconciledBalance)}</div></div>
+        <div className="stat"><div className="label">Unreconciled Items</div><div className="value" style={{color:'#f59e0b',fontSize:16}}>{unreconciled.length}</div></div>
+        <div className="stat"><div className="label">Unreconciled Amount</div><div className="value" style={{color:'#ef4444',fontSize:16}}>{aed(unreconciledBalance)}</div></div>
+      </div>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={()=>setModal(true)}>+ Add Bank Transaction</button>
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th>Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Reference</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>{(data.transactions||[]).map(t=>(
+          <tr key={t.id}>
+            <td>{new Date(t.date).toLocaleDateString('en-AE')}</td>
+            <td>{t.description}</td>
+            <td><span className={`badge badge-${t.type==='credit'?'green':'red'}`}>{t.type}</span></td>
+            <td style={{color:t.type==='credit'?'#22c55e':'#ef4444',fontWeight:600}}>{aed(t.amount)}</td>
+            <td style={{fontSize:11,color:'#64748b'}}>{t.reference||'—'}</td>
+            <td>{t.reconciled?<span className="badge badge-green">Reconciled</span>:<span className="badge badge-yellow">Pending</span>}</td>
+            <td>{!t.reconciled&&<button className="btn btn-sm btn-ghost" onClick={()=>reconcile(t.id)}>Reconcile</button>}</td>
+          </tr>
+        ))}</tbody>
+      </table></div></div>
+      {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+        <div className="modal" style={{maxWidth:420}}><h2>Add Bank Transaction</h2>
+          <div className="form-grid">
+            <div className="form-group"><label>Date</label><input type="date" value={form.date||''} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+            <div className="form-group"><label>Type</label>
+              <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+                <option value="debit">Debit (Money Out)</option>
+                <option value="credit">Credit (Money In)</option>
+              </select>
+            </div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+            <div className="form-group"><label>Amount (AED)</label><input type="number" value={form.amount||''} onChange={e=>setForm({...form,amount:parseFloat(e.target.value)||0})}/></div>
+            <div className="form-group"><label>Reference</label><input value={form.reference||''} onChange={e=>setForm({...form,reference:e.target.value})}/></div>
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:16}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+function Budget() {
+  const [data,setData] = useState([]);
+  const [year,setYear] = useState(new Date().getFullYear());
+  const [modal,setModal] = useState(false);
+  const [form,setForm] = useState({});
+  const load=()=>api('GET',`/accounts/budget?year=${year}`).then(setData).catch(()=>{});
+  useEffect(()=>{load();},[year]);
+  async function save(){try{await api('POST','/accounts/budget',{...form,year});setModal(false);setForm({});load();}catch(e){alert(e.message);}}
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const totalBudget=data.reduce((s,r)=>s+r.budgetAmount,0);
+  const totalActual=data.reduce((s,r)=>s+r.actual,0);
+  return (
+    <div>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+        <div className="stat"><div className="label">Total Budget</div><div className="value" style={{color:'#8b5cf6',fontSize:16}}>{aed(totalBudget)}</div></div>
+        <div className="stat"><div className="label">Actual Spent</div><div className="value" style={{color:'#ef4444',fontSize:16}}>{aed(totalActual)}</div></div>
+        <div className="stat"><div className="label">Remaining</div><div className="value" style={{color:totalBudget-totalActual>=0?'#22c55e':'#ef4444',fontSize:16}}>{aed(totalBudget-totalActual)}</div></div>
+      </div>
+      <div className="toolbar">
+        <div className="form-group"><label>Year</label>
+          <select value={year} onChange={e=>setYear(e.target.value)} style={{width:100}}>
+            {[2024,2025,2026,2027].map(y=><option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+        <button className="btn btn-primary" onClick={()=>{setForm({});setModal(true);}}>+ Set Budget</button>
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th>Category</th><th>Budget</th><th>Actual</th><th>Variance</th><th>Used %</th></tr></thead>
+        <tbody>{data.map(r=>{
+          const pct=r.budgetAmount>0?Math.min(100,(r.actual/r.budgetAmount*100)):0;
+          return <tr key={r.id}>
+            <td style={{fontWeight:500}}>{r.category}</td>
+            <td style={{color:'#8b5cf6'}}>{aed(r.budgetAmount)}</td>
+            <td style={{color:'#ef4444'}}>{aed(r.actual)}</td>
+            <td style={{color:r.variance>=0?'#22c55e':'#ef4444',fontWeight:600}}>{r.variance>=0?'+':''}{aed(r.variance)}</td>
+            <td style={{minWidth:120}}>
+              <div style={{display:'flex',alignItems:'center',gap:8}}>
+                <div style={{flex:1,height:6,background:'#1e293b',borderRadius:3}}>
+                  <div style={{width:`${pct}%`,height:'100%',background:pct>90?'#ef4444':pct>70?'#f59e0b':'#22c55e',borderRadius:3}}/>
+                </div>
+                <span style={{fontSize:12,color:'#64748b',minWidth:32}}>{pct.toFixed(0)}%</span>
+              </div>
+            </td>
+          </tr>;
+        })}</tbody>
+      </table></div></div>
+      {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+        <div className="modal" style={{maxWidth:380}}><h2>Set Budget</h2>
+          <div className="form-grid">
+            <div className="form-group"><label>Category</label><input value={form.category||''} onChange={e=>setForm({...form,category:e.target.value})} placeholder="e.g. Rent, Utilities..."/></div>
+            <div className="form-group"><label>Budget Amount (AED)</label><input type="number" value={form.budgetAmount||''} onChange={e=>setForm({...form,budgetAmount:parseFloat(e.target.value)||0})}/></div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><input value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/></div>
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:16}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
+function ChartOfAccounts() {
+  const [rows,setRows] = useState([]);
+  const [modal,setModal] = useState(false);
+  const [form,setForm] = useState({type:'expense'});
+  const load=()=>api('GET','/accounts/chart').then(setRows).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function save(){try{await api('POST','/accounts/chart',form);setModal(false);setForm({type:'expense'});load();}catch(e){alert(e.message);}}
+  const TYPES=['asset','liability','equity','revenue','expense'];
+  const grouped=TYPES.reduce((acc,t)=>({...acc,[t]:rows.filter(r=>r.type===t)}),[]);
+  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  return (
+    <div>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={()=>setModal(true)}>+ Add Account</button>
+        <span style={{color:'#64748b',fontSize:12}}>{rows.length} accounts</span>
+      </div>
+      {rows.length===0&&<div className="alert alert-purple">Chart of accounts is empty. Add accounts to track your finances with double-entry bookkeeping.</div>}
+      {TYPES.map(type=>grouped[type]?.length>0&&(
+        <div key={type} className="card" style={{padding:0,marginBottom:12}}>
+          <div style={{padding:'10px 16px',borderBottom:'1px solid #334155'}}>
+            <span style={{fontWeight:600,color:'#fff',textTransform:'capitalize'}}>{type}s</span>
+          </div>
+          <table><thead><tr><th>Code</th><th>Name</th><th>Subtype</th><th>Description</th></tr></thead>
+          <tbody>{grouped[type].map(r=>(
+            <tr key={r.id}>
+              <td style={{fontFamily:'monospace',color:'#14B8A6'}}>{r.code}</td>
+              <td style={{fontWeight:500}}>{r.name}</td>
+              <td style={{fontSize:12,color:'#64748b'}}>{r.subtype}</td>
+              <td style={{fontSize:12,color:'#64748b'}}>{r.description}</td>
+            </tr>
+          ))}</tbody></table>
+        </div>
+      ))}
+      {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+        <div className="modal" style={{maxWidth:420}}><h2>Add Account</h2>
+          <div className="form-grid">
+            <div className="form-group"><label>Code</label><input value={form.code||''} onChange={e=>setForm({...form,code:e.target.value})} placeholder="e.g. 1001"/></div>
+            <div className="form-group"><label>Type</label>
+              <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+                {TYPES.map(t=><option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>)}
+              </select>
+            </div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Account Name</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+            <div className="form-group"><label>Subtype</label><input value={form.subtype||''} onChange={e=>setForm({...form,subtype:e.target.value})} placeholder="e.g. current, fixed..."/></div>
+            <div className="form-group"><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          </div>
+          <div style={{display:'flex',gap:8,marginTop:16}}>
+            <button className="btn btn-primary" onClick={save}>Save</button>
+            <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+    </div>
+  );
+}
+
 const NAV=[
   {section:'Main'},
   {id:'dashboard',label:'Dashboard',icon:'📊',C:Dashboard},
@@ -1284,6 +1835,7 @@ const NAV=[
   {section:'Inventory'},
   {id:'products',label:'Products',icon:'📦',C:Products},
   {section:'Finance'},
+  {id:'accounts',label:'Accounts',icon:'📒',C:Accounts},
   {id:'expenses',label:'Expenses',icon:'💸',C:Expenses},
   {id:'pdc',label:'PDC Cheques',icon:'🏦',C:PDC},
   {id:'petty-cash',label:'Petty Cash',icon:'💰',C:PettyCash},

@@ -36,6 +36,7 @@ app.use('/api/vat',        require('./routes/vat'));
 app.use('/api/lpo',        require('./routes/lpo'));
 app.use('/api/petty-cash', require('./routes/petty_cash'));
 app.use('/api/ai',         require('./routes/ai'));
+app.use('/api/accounts',    require('./routes/accounts'));
 app.use('/api/licensing',  require('./routes/licensing'));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
@@ -49,6 +50,9 @@ if (fs.existsSync(path.join(clientBuild, 'index.html'))) {
 }
 
 async function start() {
+  const { checkForUpdates, getCurrentVersion } = require('./services/updater');
+  console.log(`Starting DdotsMedia ERP v${getCurrentVersion()}`);
+  setTimeout(checkForUpdates, 3000); // check after 3s so server starts fast
   await initMasterDB();
   const { getMasterDB } = require('./services/multidb');
   const bcrypt = require('bcryptjs');
