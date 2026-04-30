@@ -1,0 +1,65 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const morgan = require('morgan');
+const path = require('path');
+const fs = require('fs');
+const rateLimit = require('express-rate-limit');
+const { initMasterDB } = require('./services/multidb');
+
+const app = express();
+const PORT = process.env.PORT || 5050;
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(cors({ origin: '*' }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+app.use(morgan('dev'));
+app.use(rateLimit({ windowMs: 15*60*1000, max: 500 }));
+
+app.use('/api/auth',       require('./routes/auth'));
+app.use('/api/companies',  require('./routes/companies'));
+app.use('/api/dashboard',  require('./routes/dashboard'));
+app.use('/api/customers',  require('./routes/customers'));
+app.use('/api/suppliers',  require('./routes/suppliers'));
+app.use('/api/products',   require('./routes/products'));
+app.use('/api/invoices',   require('./routes/invoices'));
+app.use('/api/bills',      require('./routes/bills'));
+app.use('/api/payments',   require('./routes/payments'));
+app.use('/api/employees',  require('./routes/employees'));
+app.use('/api/salary',     require('./routes/salary'));
+app.use('/api/hr-docs',    require('./routes/hr_docs'));
+app.use('/api/pdc',        require('./routes/pdc'));
+app.use('/api/expenses',   require('./routes/expenses'));
+app.use('/api/vat',        require('./routes/vat'));
+app.use('/api/lpo',        require('./routes/lpo'));
+app.use('/api/petty-cash', require('./routes/petty_cash'));
+app.use('/api/ai',         require('./routes/ai'));
+app.use('/api/licensing',  require('./routes/licensing'));
+
+app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+const clientBuild = path.join(__dirname, '..', 'client', 'build');
+if (fs.existsSync(path.join(clientBuild, 'index.html'))) {
+  app.use(express.static(clientBuild));
+  app.get('*', (_req, res) => res.sendFile(path.join(clientBuild, 'index.html')));
+} else {
+  app.get('*', (_req, res) => res.send(`<html><body style="background:#0f172a;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2 style="color:#14B8A6">DdotsMedia ERP</h2><p>Run BUILD_CLIENT.bat then restart START.bat</p></div></body></html>`));
+}
+
+async function start() {
+  await initMasterDB();
+  const { getMasterDB } = require('./services/multidb');
+  const bcrypt = require('bcryptjs');
+  const { v4: uuid } = require('uuid');
+  const db = getMasterDB();
+  const admins = await db.$queryRawUnsafe(`SELECT id FROM SuperAdmin LIMIT 1`);
+  if (!admins.length) {
+    const hash = await bcrypt.hash('SuperAdmin@123', 10);
+    await db.$executeRawUnsafe(`INSERT INTO SuperAdmin (id,name,email,password) VALUES (?,?,?,?)`, uuid(),'Super Admin','superadmin@ddotsmedia.com',hash);
+    console.log('✅ Super Admin: superadmin@ddotsmedia.com / SuperAdmin@123');
+  }
+  app.listen(PORT, '127.0.0.1', () => console.log(`✅ DdotsMedia ERP → http://127.0.0.1:${PORT}`));
+}
+start().catch(console.error);

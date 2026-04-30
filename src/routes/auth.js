@@ -1,0 +1,100 @@
+const router = require('express').Router();
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { getMasterDB, getCompanyDB } = require('../services/multidb');
+const { v4: uuid } = require('uuid');
+const SECRET = process.env.JWT_SECRET || 'ddotsmedia-erp-secret-2026';
+
+router.post('/login', async (req, res) => {
+  try {
+    const { email, password, companySlug } = req.body;
+    if (!companySlug) return res.status(400).json({ error: 'Company slug required' });
+    const masterDB = getMasterDB();
+    const companies = await masterDB.$queryRawUnsafe(`SELECT * FROM Company WHERE slug=? AND active=1 LIMIT 1`, companySlug);
+    if (!companies.length) return res.status(401).json({ error: 'Company not found or inactive' });
+    const company = companies[0];
+    if (company.expiryDate && new Date(company.expiryDate) < new Date()) return res.status(401).json({ error: 'Subscription expired' });
+    const db = getCompanyDB(companySlug);
+    const users = await db.$queryRawUnsafe(`SELECT * FROM User WHERE email=? AND active=1 LIMIT 1`, email);
+    const user = users[0];
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+    const ok = await bcrypt.compare(password, user.password);
+    if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+    const token = jwt.sign({ id: user.id, role: user.role, name: user.name, companySlug, companyName: company.name, type: 'company' }, SECRET, { expiresIn: '12h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role }, company: { name: company.name, slug: company.slug, plan: company.plan } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.get('/companies', async (_req, res) => {
+  try {
+    const db = getMasterDB();
+    const companies = await db.$queryRawUnsafe(`SELECT id, name, slug, city, plan FROM Company WHERE active=1 ORDER BY name ASC`);
+    res.json(companies);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.get('/me', async (req, res) => {
+  const header = req.headers['authorization'];
+  if (!header) return res.status(401).json({ error: 'No token' });
+  const token = header.startsWith('Bearer ') ? header.slice(7) : header;
+  try { res.json(jwt.verify(token, SECRET)); }
+  catch { res.status(401).json({ error: 'Invalid token' }); }
+});
+
+router.post('/register', async (req, res) => {
+  try {
+    const { name, email, password, role, companySlug } = req.body;
+    const db = getCompanyDB(companySlug);
+    const hash = await bcrypt.hash(password, 10);
+    const id = uuid();
+    await db.$executeRawUnsafe(`INSERT INTO User (id,name,email,password,role) VALUES (?,?,?,?,?)`, id, name, email, hash, role||'staff');
+    res.json({ id, name, email, role });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+module.exports = router;
+
+// ── License check endpoint (called on app load) ───────────────────────────────
+router.get('/license-status', async (req, res) => {
+  const header = req.headers['authorization'];
+  if (!header) return res.status(401).json({ error: 'No token' });
+  const token = header.startsWith('Bearer ') ? header.slice(7) : header;
+  try {
+    const decoded = jwt.verify(token, SECRET);
+    if (!decoded.companySlug) return res.json({ plan: 'standard', features: {} });
+
+    const { getMasterDB } = require('../services/multidb');
+    const { getPlanFeatures } = require('../services/licensing');
+    const db = getMasterDB();
+
+    const company = await db.$queryRawUnsafe(`SELECT plan, active, expiryDate FROM Company WHERE slug=? LIMIT 1`, decoded.companySlug);
+    if (!company.length) return res.status(404).json({ error: 'Company not found' });
+
+    const co = company[0];
+    const expired = co.expiryDate && new Date(co.expiryDate) < new Date();
+    const features = getPlanFeatures(co.plan);
+
+    // Get active license details
+    const licenses = await db.$queryRawUnsafe(
+      `SELECT * FROM License WHERE companyId=(SELECT id FROM Company WHERE slug=?) AND status='active' ORDER BY issuedAt DESC LIMIT 1`,
+      decoded.companySlug
+    ).catch(() => []);
+    const license = licenses[0];
+
+    res.json({
+      plan: co.plan,
+      active: co.active === 1 || co.active === true,
+      expired,
+      expiryDate: co.expiryDate,
+      features,
+      license: license ? {
+        key: license.licenseKey,
+        maxUsers: license.maxUsers,
+        maxCustomers: license.maxCustomers,
+        maxInvoices: license.maxInvoices,
+        aiEnabled: license.aiEnabled === 1,
+        expiresAt: license.expiresAt,
+      } : null,
+    });
+  } catch { res.status(401).json({ error: 'Invalid token' }); }
+});

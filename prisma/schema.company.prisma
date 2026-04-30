@@ -1,0 +1,274 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/company-client"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("COMPANY_DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String
+  role      String   @default("staff")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Customer {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  name        String
+  email       String?
+  phone       String?
+  mobile      String?
+  address     String?
+  city        String?
+  country     String    @default("UAE")
+  trn         String?
+  creditLimit Float     @default(0)
+  balance     Float     @default(0)
+  type        String    @default("individual")
+  active      Boolean   @default(true)
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  invoices    Invoice[]
+  payments    Payment[]
+}
+
+model Supplier {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  city      String?
+  country   String   @default("UAE")
+  trn       String?
+  balance   Float    @default(0)
+  active    Boolean  @default(true)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  bills     Bill[]
+}
+
+model Product {
+  id           String       @id @default(uuid())
+  code         String       @unique
+  name         String
+  description  String?
+  category     String?
+  unit         String       @default("pcs")
+  costPrice    Float        @default(0)
+  sellPrice    Float        @default(0)
+  vatRate      Float        @default(5)
+  stock        Float        @default(0)
+  minStock     Float        @default(0)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  invoiceItems InvoiceItem[]
+  billItems    BillItem[]
+}
+
+model Invoice {
+  id         String        @id @default(uuid())
+  number     String        @unique
+  customerId String
+  customer   Customer      @relation(fields: [customerId], references: [id])
+  date       DateTime      @default(now())
+  dueDate    DateTime?
+  subtotal   Float         @default(0)
+  vatAmount  Float         @default(0)
+  total      Float         @default(0)
+  paid       Float         @default(0)
+  status     String        @default("draft")
+  notes      String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  items      InvoiceItem[]
+  payments   Payment[]
+}
+
+model InvoiceItem {
+  id          String   @id @default(uuid())
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product? @relation(fields: [productId], references: [id])
+  description String
+  qty         Float
+  unitPrice   Float
+  vatRate     Float    @default(5)
+  vatAmount   Float    @default(0)
+  total       Float
+}
+
+model Payment {
+  id         String    @id @default(uuid())
+  invoiceId  String?
+  invoice    Invoice?  @relation(fields: [invoiceId], references: [id])
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  amount     Float
+  method     String    @default("cash")
+  reference  String?
+  date       DateTime  @default(now())
+  notes      String?
+  createdAt  DateTime  @default(now())
+}
+
+model Bill {
+  id         String     @id @default(uuid())
+  number     String     @unique
+  supplierId String
+  supplier   Supplier   @relation(fields: [supplierId], references: [id])
+  date       DateTime   @default(now())
+  dueDate    DateTime?
+  subtotal   Float      @default(0)
+  vatAmount  Float      @default(0)
+  total      Float      @default(0)
+  paid       Float      @default(0)
+  status     String     @default("pending")
+  notes      String?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  items      BillItem[]
+}
+
+model BillItem {
+  id          String   @id @default(uuid())
+  billId      String
+  bill        Bill     @relation(fields: [billId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product? @relation(fields: [productId], references: [id])
+  description String
+  qty         Float
+  unitPrice   Float
+  vatRate     Float    @default(5)
+  vatAmount   Float    @default(0)
+  total       Float
+}
+
+model Employee {
+  id             String    @id @default(uuid())
+  empNo          String    @unique
+  name           String
+  email          String?
+  phone          String?
+  designation    String?
+  department     String?
+  nationality    String?
+  passportNo     String?
+  passportExpiry DateTime?
+  emiratesId     String?
+  emiratesExpiry DateTime?
+  visaNo         String?
+  visaExpiry     DateTime?
+  labourCard     String?
+  labourExpiry   DateTime?
+  basicSalary    Float     @default(0)
+  housing        Float     @default(0)
+  transport      Float     @default(0)
+  otherAllowance Float     @default(0)
+  joiningDate    DateTime?
+  active         Boolean   @default(true)
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  salaries       Salary[]
+}
+
+model Salary {
+  id          String    @id @default(uuid())
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id])
+  month       String
+  basicSalary Float
+  housing     Float     @default(0)
+  transport   Float     @default(0)
+  otherAllow  Float     @default(0)
+  otDays      Float     @default(0)
+  otAmount    Float     @default(0)
+  deductions  Float     @default(0)
+  netSalary   Float
+  status      String    @default("pending")
+  paidDate    DateTime?
+  notes       String?
+  createdAt   DateTime  @default(now())
+}
+
+model PDCCheque {
+  id         String   @id @default(uuid())
+  type       String
+  party      String
+  chequeNo   String
+  bank       String
+  amount     Float
+  chequeDate DateTime
+  status     String   @default("pending")
+  notes      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Expense {
+  id          String   @id @default(uuid())
+  category    String
+  description String
+  amount      Float
+  vatAmount   Float    @default(0)
+  date        DateTime @default(now())
+  payMethod   String   @default("cash")
+  reference   String?
+  notes       String?
+  createdAt   DateTime @default(now())
+}
+
+model VATReturn {
+  id          String    @id @default(uuid())
+  period      String
+  fromDate    DateTime
+  toDate      DateTime
+  salesVAT    Float     @default(0)
+  purchaseVAT Float     @default(0)
+  netVAT      Float     @default(0)
+  status      String    @default("draft")
+  filedDate   DateTime?
+  notes       String?
+  createdAt   DateTime  @default(now())
+}
+
+model LPO {
+  id           String    @id @default(uuid())
+  number       String    @unique
+  supplier     String
+  date         DateTime  @default(now())
+  deliveryDate DateTime?
+  items        String
+  subtotal     Float     @default(0)
+  vatAmount    Float     @default(0)
+  total        Float     @default(0)
+  status       String    @default("draft")
+  notes        String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model PettyCash {
+  id          String   @id @default(uuid())
+  type        String
+  description String
+  amount      Float
+  category    String?
+  date        DateTime @default(now())
+  approvedBy  String?
+  createdAt   DateTime @default(now())
+}

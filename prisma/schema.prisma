@@ -1,0 +1,35 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ── MASTER DB (master.db) — companies + super admin ───────────────────────────
+model SuperAdmin {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String
+  createdAt DateTime @default(now())
+}
+
+model Company {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique   // used as DB filename: slug.db
+  email       String?
+  phone       String?
+  address     String?
+  city        String?
+  country     String   @default("UAE")
+  trn         String?
+  logo        String?
+  plan        String   @default("standard") // standard | pro | enterprise
+  active      Boolean  @default(true)
+  expiryDate  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
