@@ -98,3 +98,36 @@ router.get('/license-status', async (req, res) => {
     });
   } catch { res.status(401).json({ error: 'Invalid token' }); }
 });
+
+// ── Demo auto-login ───────────────────────────────────────────────────────────
+router.post('/demo-login', async (req, res) => {
+  try {
+    const masterDB = getMasterDB();
+    // Find or create demo company
+    let companies = await masterDB.$queryRawUnsafe(
+      `SELECT * FROM Company WHERE slug='demo-company' AND active=1 LIMIT 1`
+    );
+    if (!companies.length) {
+      return res.status(404).json({ error: 'Demo company not found. Run RESET_DB.bat first.' });
+    }
+    const company = companies[0];
+    const { getCompanyDB } = require('../services/multidb');
+    const db = getCompanyDB('demo-company');
+    // Find demo admin
+    const users = await db.$queryRawUnsafe(
+      `SELECT * FROM User WHERE role='admin' AND active=1 LIMIT 1`
+    );
+    if (!users.length) return res.status(404).json({ error: 'Demo user not found' });
+    const user = users[0];
+    const token = jwt.sign(
+      { id: user.id, role: user.role, name: user.name, companySlug: 'demo-company', companyName: company.name, type: 'company' },
+      SECRET,
+      { expiresIn: '12h' }
+    );
+    res.json({
+      token,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role },
+      company: { name: company.name, slug: company.slug, plan: company.plan }
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});

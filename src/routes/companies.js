@@ -134,3 +134,78 @@ router.patch('/:id/toggle', superAdminAuth, async (req, res) => {
 });
 
 module.exports = router;
+
+// ── List users for a company ──────────────────────────────────────────────────
+router.get('/:id/users', superAdminAuth, async (req, res) => {
+  try {
+    const db = getMasterDB();
+    const companies = await db.$queryRawUnsafe(`SELECT slug FROM Company WHERE id=?`, req.params.id);
+    if (!companies.length) return res.status(404).json({ error: 'Company not found' });
+    const { getCompanyDB } = require('../services/multidb');
+    const cdb = getCompanyDB(companies[0].slug);
+    const users = await cdb.$queryRawUnsafe(`SELECT id, name, email, role, active, createdAt FROM User ORDER BY name`);
+    res.json(users);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Add user to a company ─────────────────────────────────────────────────────
+router.post('/:id/users', superAdminAuth, async (req, res) => {
+  try {
+    const db = getMasterDB();
+    const companies = await db.$queryRawUnsafe(`SELECT slug FROM Company WHERE id=?`, req.params.id);
+    if (!companies.length) return res.status(404).json({ error: 'Company not found' });
+    const { getCompanyDB } = require('../services/multidb');
+    const bcrypt = require('bcryptjs');
+    const { v4: uuid } = require('uuid');
+    const cdb = getCompanyDB(companies[0].slug);
+    const { name, email, password, role } = req.body;
+    const hash = await bcrypt.hash(password, 10);
+    const id = uuid();
+    await cdb.$executeRawUnsafe(
+      `INSERT INTO User (id,name,email,password,role) VALUES (?,?,?,?,?)`,
+      id, name, email, hash, role || 'staff'
+    );
+    res.json({ id, name, email, role });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Update user credentials ───────────────────────────────────────────────────
+router.put('/:id/users/:userId', superAdminAuth, async (req, res) => {
+  try {
+    const db = getMasterDB();
+    const companies = await db.$queryRawUnsafe(`SELECT slug FROM Company WHERE id=?`, req.params.id);
+    if (!companies.length) return res.status(404).json({ error: 'Company not found' });
+    const { getCompanyDB } = require('../services/multidb');
+    const cdb = getCompanyDB(companies[0].slug);
+    const { name, email, password, role, active } = req.body;
+
+    if (password) {
+      const bcrypt = require('bcryptjs');
+      const hash = await bcrypt.hash(password, 10);
+      await cdb.$executeRawUnsafe(
+        `UPDATE User SET name=?,email=?,password=?,role=?,active=?,updatedAt=datetime('now') WHERE id=?`,
+        name, email, hash, role, active?1:0, req.params.userId
+      );
+    } else {
+      await cdb.$executeRawUnsafe(
+        `UPDATE User SET name=?,email=?,role=?,active=?,updatedAt=datetime('now') WHERE id=?`,
+        name, email, role, active?1:0, req.params.userId
+      );
+    }
+    const [user] = await cdb.$queryRawUnsafe(`SELECT id,name,email,role,active FROM User WHERE id=?`, req.params.userId);
+    res.json(user);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Delete/deactivate user ────────────────────────────────────────────────────
+router.delete('/:id/users/:userId', superAdminAuth, async (req, res) => {
+  try {
+    const db = getMasterDB();
+    const companies = await db.$queryRawUnsafe(`SELECT slug FROM Company WHERE id=?`, req.params.id);
+    if (!companies.length) return res.status(404).json({ error: 'Company not found' });
+    const { getCompanyDB } = require('../services/multidb');
+    const cdb = getCompanyDB(companies[0].slug);
+    await cdb.$executeRawUnsafe(`UPDATE User SET active=0 WHERE id=?`, req.params.userId);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});

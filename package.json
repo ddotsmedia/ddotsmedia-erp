@@ -2,8 +2,11 @@
   "name": "ddotsmediaerp",
   "version": "2.0.0",
   "productName": "DdotsMedia ERP",
-  "description": "UAE Business Management System — CRM, HR, Accounts, POS, Inventory",
-  "author": { "name": "Ddots Media", "email": "info@ddotsmedia.com" },
+  "description": "UAE Business Management System \u2014 CRM, HR, Accounts, POS, Inventory",
+  "author": {
+    "name": "Ddots Media",
+    "email": "info@ddotsmedia.com"
+  },
   "main": "electron/main.js",
   "scripts": {
     "start": "node src/index.js",
@@ -27,7 +30,8 @@
     "multer": "^1.4.5-lts.1",
     "express-rate-limit": "^7.1.5",
     "prisma": "^5.7.1",
-    "@prisma/client": "^5.7.1"
+    "@prisma/client": "^5.7.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "electron": "^28.0.0",

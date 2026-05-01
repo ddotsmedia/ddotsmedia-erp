@@ -146,3 +146,78 @@ router.post('/chat', auth, async (req, res) => {
 });
 
 module.exports = router;
+
+// ── AI Shift Scheduling ───────────────────────────────────────────────────────
+router.post('/shift-recommendation', auth, async (req, res) => {
+  try {
+    const { month } = req.body;
+    const db = req.db;
+    const emps = await db.$queryRawUnsafe(`SELECT id,name,designation,department FROM Employee WHERE active=1`);
+    const prompt = `Create an optimal shift schedule recommendation for a UAE business with ${emps.length} employees for ${month}. Departments: ${[...new Set(emps.map(e=>e.department))].filter(Boolean).join(', ')}. Consider UAE working hours (8h/day, 5 days/week, Friday-Saturday weekend). Give 3 practical scheduling tips.`;
+    const result = await callClaude('You are a UAE workforce management specialist.', prompt);
+    res.json({ result });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── AI Lead Scoring ───────────────────────────────────────────────────────────
+router.post('/lead-score', auth, async (req, res) => {
+  try {
+    const { leadId } = req.body;
+    const db = req.db;
+    await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS Lead (id TEXT PRIMARY KEY, name TEXT, company TEXT, source TEXT, status TEXT, estimatedValue REAL, followUpDate TEXT, createdAt TEXT DEFAULT (datetime('now')))`).catch(()=>{});
+    const leads = await db.$queryRawUnsafe(`SELECT * FROM Lead WHERE id=?`, leadId);
+    const lead = leads[0];
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const prompt = `Score this UAE business lead from 0-100 and explain: Name: ${lead.name}, Company: ${lead.company}, Source: ${lead.source}, Status: ${lead.status}, Estimated value: AED ${lead.estimatedValue}, Follow-up date: ${lead.followUpDate||'not set'}. Give a score, explanation, and 2 next action recommendations.`;
+    const result = await callClaude('You are a UAE sales expert specializing in B2B lead qualification.', prompt);
+    res.json({ result });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── AI Predictive Cash Flow ───────────────────────────────────────────────────
+router.post('/cash-flow-forecast', auth, async (req, res) => {
+  try {
+    const db = req.db;
+    const [receivables] = await db.$queryRawUnsafe(`SELECT SUM(total-paid) as v FROM Invoice WHERE status NOT IN ('cancelled','paid')`);
+    const [payables]    = await db.$queryRawUnsafe(`SELECT SUM(total-paid) as v FROM Bill WHERE status NOT IN ('cancelled','paid')`);
+    const [monthlyInv]  = await db.$queryRawUnsafe(`SELECT SUM(total) as v FROM Invoice WHERE date>=date('now','-30 days')`);
+    const [monthlyExp]  = await db.$queryRawUnsafe(`SELECT SUM(amount) as v FROM Expense WHERE date>=date('now','-30 days')`);
+    const prompt = `UAE business cash flow forecast: Outstanding receivables AED ${(receivables?.v||0).toFixed(2)}, Payables AED ${(payables?.v||0).toFixed(2)}, Last 30d revenue AED ${(monthlyInv?.v||0).toFixed(2)}, Last 30d expenses AED ${(monthlyExp?.v||0).toFixed(2)}. Predict next 3 months cash position and give 3 specific actions to improve cash flow.`;
+    const result = await callClaude('You are a UAE CFO advisor specializing in SME cash flow management.', prompt);
+    res.json({ result });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── AI Attrition Prediction ───────────────────────────────────────────────────
+router.post('/attrition-risk', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    const db = req.db;
+    const [emp] = await db.$queryRawUnsafe(`SELECT * FROM Employee WHERE id=?`, employeeId);
+    if (!emp) return res.status(404).json({ error: 'Not found' });
+    const years = emp.joiningDate ? ((new Date()-new Date(emp.joiningDate))/31536000000).toFixed(1) : '?';
+    const prompt = `UAE employee attrition risk assessment: ${emp.name}, ${emp.designation}, ${emp.department||'Unknown dept'}, Nationality: ${emp.nationality||'Unknown'}, Years of service: ${years}, Total package: AED ${((emp.basicSalary||0)+(emp.housing||0)+(emp.transport||0)).toFixed(0)}/month. Rate attrition risk (Low/Medium/High), explain key factors in UAE context, and suggest 2 retention strategies.`;
+    const result = await callClaude('You are a UAE HR specialist with expertise in employee retention in the GCC region.', prompt);
+    res.json({ result });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Natural Language Query ────────────────────────────────────────────────────
+router.post('/nlq', auth, async (req, res) => {
+  try {
+    const { question } = req.body;
+    const db = req.db;
+    // Gather context data
+    const [invStats]  = await db.$queryRawUnsafe(`SELECT COUNT(*) as count, SUM(total) as revenue, SUM(paid) as paid FROM Invoice WHERE status!='cancelled'`);
+    const [empCount]  = await db.$queryRawUnsafe(`SELECT COUNT(*) as n FROM Employee WHERE active=1`);
+    const [custCount] = await db.$queryRawUnsafe(`SELECT COUNT(*) as n FROM Customer WHERE active=1`);
+    const [expenses]  = await db.$queryRawUnsafe(`SELECT SUM(amount) as v FROM Expense WHERE date>=date('now','start of month')`);
+
+    const context = `Business data: ${invStats.count} invoices, Revenue AED ${(invStats.revenue||0).toFixed(2)}, Outstanding AED ${((invStats.revenue||0)-(invStats.paid||0)).toFixed(2)}, ${empCount.n} employees, ${custCount.n} customers, Month expenses AED ${(expenses.v||0).toFixed(2)}.`;
+    const result = await callClaude(
+      `You are a UAE business ERP assistant. Answer questions about the business data provided. Be concise and specific. ${context}`,
+      question
+    );
+    res.json({ result });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
