@@ -79,6 +79,10 @@ async function start() {
     await db.$executeRawUnsafe(`INSERT INTO SuperAdmin (id,name,email,password) VALUES (?,?,?,?)`, uuid(),'Super Admin','superadmin@ddotsmedia.com',hash);
     console.log('✅ Super Admin: superadmin@ddotsmedia.com / SuperAdmin@123');
   }
-  app.listen(PORT, '127.0.0.1', () => console.log(`✅ DdotsMedia ERP → http://127.0.0.1:${PORT}`));
+  const HOST = process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
+  app.listen(PORT, HOST, () => {
+    console.log(`✅ DdotsMedia ERP → http://${HOST}:${PORT}`);
+    if (process.env.NODE_ENV === 'production') console.log('   Running in PRODUCTION mode');
+  });
 }
 start().catch(console.error);
