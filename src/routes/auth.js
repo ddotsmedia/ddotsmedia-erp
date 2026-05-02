@@ -20,8 +20,17 @@ router.post('/login', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     const ok = await bcrypt.compare(password, user.password);
     if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+    // Get module permissions
+    let modules = ['*'];
+    if (user.role !== 'admin') {
+      try {
+        await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS UserPermissions (id TEXT PRIMARY KEY, userId TEXT UNIQUE NOT NULL, modules TEXT DEFAULT '[]', updatedAt TEXT DEFAULT (datetime('now')))`);
+        const [perm] = await db.$queryRawUnsafe(`SELECT modules FROM UserPermissions WHERE userId=? LIMIT 1`, user.id);
+        if (perm) modules = JSON.parse(perm.modules);
+      } catch { modules = ['*']; }
+    }
     const token = jwt.sign({ id: user.id, role: user.role, name: user.name, companySlug, companyName: company.name, type: 'company' }, SECRET, { expiresIn: '12h' });
-    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role }, company: { name: company.name, slug: company.slug, plan: company.plan } });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role }, company: { name: company.name, slug: company.slug, plan: company.plan }, modules });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -130,4 +139,53 @@ router.post('/demo-login', async (req, res) => {
       company: { name: company.name, slug: company.slug, plan: company.plan }
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── User Management ────────────────────────────────────────────────────────────
+const authMiddleware = require('../middleware/auth');
+
+router.get('/users', authMiddleware, async (req, res) => {
+  try {
+    const users = await req.db.$queryRawUnsafe(`SELECT id,name,email,role,active,createdAt FROM User ORDER BY name`);
+    res.json(users);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/users', authMiddleware, async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password required' });
+    const hash = await bcrypt.hash(password, 10);
+    const id = require('uuid').v4();
+    await req.db.$executeRawUnsafe(`INSERT INTO User (id,name,email,password,role) VALUES (?,?,?,?,?)`, id, name, email, hash, role||'staff');
+    res.json({ id });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+router.patch('/users/:id', authMiddleware, async (req, res) => {
+  try {
+    await req.db.$executeRawUnsafe(`UPDATE User SET active=? WHERE id=?`, req.body.active, req.params.id);
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+router.patch('/users/:id/password', authMiddleware, async (req, res) => {
+  try {
+    const hash = await bcrypt.hash(req.body.password, 10);
+    await req.db.$executeRawUnsafe(`UPDATE User SET password=? WHERE id=?`, hash, req.params.id);
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+router.post('/change-password', authMiddleware, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    const [user] = await req.db.$queryRawUnsafe(`SELECT * FROM User WHERE id=?`, req.user.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const valid = await bcrypt.compare(currentPassword, user.password);
+    if (!valid) return res.status(400).json({ error: 'Current password is incorrect' });
+    const hash = await bcrypt.hash(newPassword, 10);
+    await req.db.$executeRawUnsafe(`UPDATE User SET password=? WHERE id=?`, hash, req.user.id);
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
 });

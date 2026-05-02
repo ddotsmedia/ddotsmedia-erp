@@ -5331,52 +5331,1720 @@ function DataImport(){
 }
 
 
+
+// ══════════════════════════════════════════════════════════════════════════════
+// NEW FEATURES BATCH
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Enhanced Dashboard ────────────────────────────────────────────────────────
+function Dashboard(){
+  const [data,setData]=useState(null);
+  const [dark,setDark]=useState(()=>localStorage.getItem('erp_dark')==='1');
+  const {result:ai,loading:aiL,run:runAI}=useAI('cash-flow-forecast');
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  useEffect(()=>{
+    api('GET','/dashboard').then(setData).catch(()=>{});
+  },[]);
+
+  // Quick actions
+  const quickActions=[
+    {label:'New Invoice',    icon:'🧾', page:'invoices'},
+    {label:'New Customer',   icon:'👥', page:'customers'},
+    {label:'New Expense',    icon:'💸', page:'expenses'},
+    {label:'Add Employee',   icon:'👤', page:'employees'},
+    {label:'New Quotation',  icon:'📃', page:'quotations'},
+    {label:'Stock Movement', icon:'🔄', page:'inventory'},
+  ];
+
+  if(!data)return <div className="empty">Loading dashboard...</div>;
+
+  const topCustomers=data.topCustomers||[];
+  const monthlyData=data.monthlyData||[];
+  const maxRevenue=Math.max(...monthlyData.map(m=>m.revenue||0),1);
+  const maxExpense=Math.max(...monthlyData.map(m=>m.expenses||0),1);
+
+  return(<div>
+    {/* Quick Actions */}
+    <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:20}}>
+      {quickActions.map(a=>(
+        <button key={a.page} className="btn btn-ghost" style={{gap:6,fontSize:13}}
+          onClick={()=>document.dispatchEvent(new CustomEvent('navigate',{detail:a.page}))}>
+          <span>{a.icon}</span>{a.label}
+        </button>
+      ))}
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({})} disabled={aiL}>
+        AI {aiL&&<Spinner/>}
+      </button>
+    </div>
+
+    <AIBox text={ai} loading={aiL}/>
+
+    {/* KPI Stats */}
+    <div className="stat-grid" style={{marginTop:ai?16:0}}>
+      {[
+        {l:'Total Revenue',    v:aed(data.totalRevenue),    c:'#0f766e'},
+        {l:'Outstanding',      v:aed(data.outstanding),     c:'#dc2626'},
+        {l:'This Month',       v:aed(data.monthRevenue),    c:'#2563eb'},
+        {l:'Customers',        v:data.customers,            c:'#2563eb'},
+        {l:'Employees',        v:data.employees,            c:'#16a34a'},
+        {l:'Products',         v:data.products,             c:'#0369a1'},
+        {l:'Pending PDC',      v:data.pendingPDC,           c:'#7c3aed'},
+        {l:'Monthly Expenses', v:aed(data.monthlyExpenses), c:'#c2410c'},
+      ].map((s,i)=><div className="stat" key={i}>
+        <div className="label">{s.l}</div>
+        <div className="value" style={{color:s.c,fontSize:18}}>{s.v}</div>
+      </div>)}
+    </div>
+
+    <div style={{display:'grid',gridTemplateColumns:'2fr 1fr',gap:16,marginTop:16}}>
+      {/* Revenue vs Expenses Chart */}
+      <div className="card">
+        <h3 style={{marginBottom:16}}>Revenue vs Expenses (6 Months)</h3>
+        {monthlyData.length>0?(
+          <div style={{display:'flex',gap:8,alignItems:'flex-end',height:140}}>
+            {monthlyData.slice(-6).map((m,i)=>(
+              <div key={i} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:3}}>
+                <div style={{width:'100%',display:'flex',gap:2,alignItems:'flex-end',height:100}}>
+                  <div style={{flex:1,background:'#14B8A6',borderRadius:'3px 3px 0 0',height:`${(m.revenue||0)/maxRevenue*100}%`,minHeight:2,transition:'.3s'}} title={`Revenue: ${aed(m.revenue)}`}/>
+                  <div style={{flex:1,background:'#ef4444',borderRadius:'3px 3px 0 0',height:`${(m.expenses||0)/maxExpense*100}%`,minHeight:2,transition:'.3s'}} title={`Expenses: ${aed(m.expenses)}`}/>
+                </div>
+                <div style={{fontSize:10,color:'#94a3b8',textAlign:'center'}}>{m.month}</div>
+              </div>
+            ))}
+          </div>
+        ):<div style={{color:'#94a3b8',fontSize:13,textAlign:'center',padding:'40px 0'}}>No data yet — add invoices and expenses to see chart</div>}
+        <div style={{display:'flex',gap:16,marginTop:10,justifyContent:'center'}}>
+          <div style={{display:'flex',alignItems:'center',gap:5,fontSize:12}}><div style={{width:10,height:10,background:'#14B8A6',borderRadius:2}}/><span style={{color:'#64748b'}}>Revenue</span></div>
+          <div style={{display:'flex',alignItems:'center',gap:5,fontSize:12}}><div style={{width:10,height:10,background:'#ef4444',borderRadius:2}}/><span style={{color:'#64748b'}}>Expenses</span></div>
+        </div>
+      </div>
+
+      {/* Top Customers */}
+      <div className="card">
+        <h3 style={{marginBottom:12}}>Top Customers</h3>
+        {topCustomers.length>0?topCustomers.slice(0,5).map((c,i)=>(
+          <div key={i} className="stat-mini">
+            <div>
+              <div style={{fontSize:13,fontWeight:500}}>{c.name}</div>
+              <div style={{fontSize:11,color:'#94a3b8'}}>{c.invoiceCount||0} invoices</div>
+            </div>
+            <div style={{fontWeight:700,color:'#16a34a',fontSize:13}}>{aed(c.totalRevenue)}</div>
+          </div>
+        )):<div style={{color:'#94a3b8',fontSize:13}}>No invoices yet</div>}
+      </div>
+    </div>
+
+    {/* Overdue + Expiring alerts */}
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginTop:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:12,color:'#dc2626'}}>Overdue Invoices</h3>
+        {(data.overdueInvoices||[]).slice(0,5).map(inv=>(
+          <div key={inv.id} className="stat-mini">
+            <div><div style={{fontSize:13,fontWeight:500}}>{inv.number}</div><div style={{fontSize:11,color:'#94a3b8'}}>{inv.customerName}</div></div>
+            <div style={{fontWeight:700,color:'#dc2626'}}>{aed(inv.total-inv.paid)}</div>
+          </div>
+        ))}
+        {!(data.overdueInvoices||[]).length&&<div style={{color:'#94a3b8',fontSize:13}}>No overdue invoices</div>}
+      </div>
+      <div className="card">
+        <h3 style={{marginBottom:12,color:'#d97706'}}>Document Expiries (30 days)</h3>
+        {(data.expiringDocs||[]).slice(0,5).map((e,i)=>(
+          <div key={i} className="stat-mini">
+            <div><div style={{fontSize:13,fontWeight:500}}>{e.name}</div><div style={{fontSize:11,color:'#94a3b8'}}>{e.docType}</div></div>
+            <div style={{fontWeight:600,color:'#d97706',fontSize:12}}>{new Date(e.expiry).toLocaleDateString('en-AE')}</div>
+          </div>
+        ))}
+        {!(data.expiringDocs||[]).length&&<div style={{color:'#94a3b8',fontSize:13}}>No documents expiring soon</div>}
+      </div>
+    </div>
+  </div>);
+}
+
+// ── Invoice Print/PDF View ─────────────────────────────────────────────────────
+function InvoicePrintView({invoice, items, customer, company, onClose}){
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  function print(){window.print();}
+  return(
+    <div className="modal-bg">
+      <div style={{background:'#fff',width:'100%',maxWidth:750,maxHeight:'95vh',overflowY:'auto',borderRadius:12,padding:0}}>
+        {/* Controls */}
+        <div style={{display:'flex',gap:8,padding:'12px 16px',borderBottom:'1px solid #e2e8f0',background:'#f8fafc'}}>
+          <button className="btn btn-primary btn-sm" onClick={print}>🖨 Print / Save PDF</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        {/* Invoice */}
+        <div id="print-area" style={{padding:40}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:32}}>
+            <div>
+              <div style={{fontSize:22,fontWeight:800,color:'#14B8A6',marginBottom:4}}>{company?.companyName||'DdotsMedia ERP'}</div>
+              <div style={{fontSize:12,color:'#64748b',lineHeight:1.6}}>{company?.address||''}<br/>{company?.phone||''}<br/>{company?.email||''}<br/>TRN: {company?.trn||'N/A'}</div>
+            </div>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontSize:28,fontWeight:800,color:'#1e293b'}}>INVOICE</div>
+              <div style={{fontSize:14,color:'#14B8A6',fontWeight:700,marginTop:4}}>{invoice?.number}</div>
+              <div style={{fontSize:12,color:'#64748b',marginTop:8}}>Date: {invoice?.date?new Date(invoice.date).toLocaleDateString('en-AE'):''}<br/>Due: {invoice?.dueDate?new Date(invoice.dueDate).toLocaleDateString('en-AE'):'—'}</div>
+            </div>
+          </div>
+          <div style={{background:'#f8fafc',borderRadius:8,padding:'14px 16px',marginBottom:24}}>
+            <div style={{fontSize:11,color:'#94a3b8',marginBottom:4,textTransform:'uppercase',letterSpacing:.5}}>Bill To</div>
+            <div style={{fontWeight:700,fontSize:14}}>{customer?.name}</div>
+            <div style={{fontSize:12,color:'#64748b'}}>{customer?.address||''} {customer?.city||''}</div>
+            <div style={{fontSize:12,color:'#64748b'}}>TRN: {customer?.trn||'N/A'} | Tel: {customer?.phone||'—'}</div>
+          </div>
+          <table style={{width:'100%',borderCollapse:'collapse',marginBottom:24}}>
+            <thead><tr style={{background:'#1e293b',color:'#fff'}}>
+              <th style={{padding:'10px 12px',textAlign:'left',fontSize:12}}>Description</th>
+              <th style={{padding:'10px 12px',textAlign:'right',fontSize:12}}>Qty</th>
+              <th style={{padding:'10px 12px',textAlign:'right',fontSize:12}}>Unit Price</th>
+              <th style={{padding:'10px 12px',textAlign:'right',fontSize:12}}>VAT%</th>
+              <th style={{padding:'10px 12px',textAlign:'right',fontSize:12}}>Total</th>
+            </tr></thead>
+            <tbody>{(items||[]).map((it,i)=>(
+              <tr key={i} style={{borderBottom:'1px solid #f1f5f9',background:i%2?'#f8fafc':'#fff'}}>
+                <td style={{padding:'9px 12px',fontSize:13}}>{it.description}</td>
+                <td style={{padding:'9px 12px',textAlign:'right',fontSize:13}}>{it.qty}</td>
+                <td style={{padding:'9px 12px',textAlign:'right',fontSize:13}}>{aed(it.unitPrice)}</td>
+                <td style={{padding:'9px 12px',textAlign:'right',fontSize:13}}>{it.vatRate}%</td>
+                <td style={{padding:'9px 12px',textAlign:'right',fontWeight:600,fontSize:13}}>{aed(it.total)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <div style={{display:'flex',justifyContent:'flex-end'}}>
+            <div style={{width:280}}>
+              {[['Subtotal',invoice?.subtotal],['VAT Amount',invoice?.vatAmount]].map(([l,v])=>(
+                <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'5px 0',fontSize:13,borderBottom:'1px solid #f1f5f9'}}>
+                  <span style={{color:'#64748b'}}>{l}</span><span>{aed(v)}</span>
+                </div>
+              ))}
+              <div style={{display:'flex',justifyContent:'space-between',padding:'10px 0',fontWeight:800,fontSize:16,borderTop:'2px solid #1e293b',marginTop:4}}>
+                <span>Total</span><span style={{color:'#14B8A6'}}>{aed(invoice?.total)}</span>
+              </div>
+              {invoice?.paid>0&&<div style={{display:'flex',justifyContent:'space-between',padding:'5px 0',fontSize:13}}>
+                <span style={{color:'#64748b'}}>Paid</span><span style={{color:'#16a34a'}}>{aed(invoice?.paid)}</span>
+              </div>}
+              {(invoice?.total-invoice?.paid)>0&&<div style={{display:'flex',justifyContent:'space-between',padding:'5px 0',fontWeight:700,fontSize:14,color:'#dc2626'}}>
+                <span>Balance Due</span><span>{aed(invoice?.total-invoice?.paid)}</span>
+              </div>}
+            </div>
+          </div>
+          {company?.invoiceTerms&&<div style={{marginTop:24,padding:14,background:'#f8fafc',borderRadius:8,fontSize:12,color:'#64748b'}}>
+            <strong>Terms & Conditions:</strong> {company.invoiceTerms}
+          </div>}
+          {company?.invoiceFooter&&<div style={{marginTop:12,textAlign:'center',fontSize:12,color:'#94a3b8'}}>{company.invoiceFooter}</div>}
+        </div>
+        <style>{`@media print{.modal-bg{position:static!important}.btn{display:none!important}#print-area{padding:20px}}`}</style>
+      </div>
+    </div>
+  );
+}
+
+// ── User Management ────────────────────────────────────────────────────────────
+function UserManagement(){
+  const [users,setUsers]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({role:'staff'});
+  const [err,setErr]=useState('');
+  const load=()=>api('GET','/auth/users').then(setUsers).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function save(){
+    setErr('');
+    try{await api('POST','/auth/users',form);setModal(false);setForm({role:'staff'});load();}
+    catch(e){setErr(e.message);}
+  }
+  async function toggleUser(id,active){
+    try{await api('PATCH',`/auth/users/${id}`,{active:active?0:1});load();}catch(e){alert(e.message);}
+  }
+  async function resetPassword(id){
+    const pass=prompt('Enter new password (min 6 chars):');
+    if(!pass||pass.length<6)return;
+    try{await api('PATCH',`/auth/users/${id}/password`,{password:pass});alert('Password updated!');}catch(e){alert(e.message);}
+  }
+  const roleColor={admin:'purple',manager:'blue',accountant:'teal',staff:'gray',viewer:'gray'};
+  return(<div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>setModal(true)}>+ Add User</button></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{users.map(u=><tr key={u.id}>
+        <td style={{fontWeight:500}}>{u.name}</td>
+        <td style={{fontSize:12}}>{u.email}</td>
+        <td><span className={`badge badge-${roleColor[u.role]||'gray'}`}>{u.role}</span></td>
+        <td><span className={`badge badge-${u.active?'green':'red'}`}>{u.active?'Active':'Inactive'}</span></td>
+        <td style={{display:'flex',gap:6}}>
+          <button className="btn btn-sm btn-ghost" onClick={()=>resetPassword(u.id)}>Reset Password</button>
+          <button className={`btn btn-sm ${u.active?'btn-danger':'btn-primary'}`} onClick={()=>toggleUser(u.id,u.active)}>{u.active?'Disable':'Enable'}</button>
+        </td>
+      </tr>)}
+      {users.length===0&&<tr><td colSpan={5} className="empty">No users yet</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:420}}><h2>Add User</h2>
+        {err&&<div className="alert alert-red">{err}</div>}
+        <div className="form-grid">
+          <div className="form-group"><label>Full Name</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Email</label><input type="email" value={form.email||''} onChange={e=>setForm({...form,email:e.target.value})}/></div>
+          <div className="form-group"><label>Password</label><input type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})}/></div>
+          <div className="form-group"><label>Role</label>
+            <select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>
+              {['admin','manager','accountant','staff','viewer'].map(r=><option key={r} value={r}>{r.charAt(0).toUpperCase()+r.slice(1)}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create User</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── WPS SIF Export ─────────────────────────────────────────────────────────────
+function WPSExport(){
+  const [month,setMonth]=useState(`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`);
+  const [salaries,setSalaries]=useState([]);
+  const [settings,setSettings]=useState({});
+  const load=()=>{
+    api('GET',`/salary/${month}`).then(setSalaries).catch(()=>{});
+    api('GET','/settings/company').then(setSettings).catch(()=>{});
+  };
+  useEffect(()=>{load();},[month]);
+
+  function generateSIF(){
+    if(!salaries.length){alert('No salary data for this month. Generate salaries first.');return;}
+    const trn=settings.trn||'100000000000003';
+    const bankCode=settings.bankCode||'033';
+    const lines=[];
+    // SIF Header
+    lines.push(`EDB|${trn}|${bankCode}|${month.replace('-','')}|${salaries.length}|${salaries.reduce((s,r)=>s+(r.netSalary||0),0).toFixed(2)}`);
+    // Employee records
+    salaries.forEach(s=>{
+      const empIban=s.employee?.iban||s.employee?.bankAccount||'AE000000000000000000000';
+      lines.push(`EDR|${s.employee?.empNo||''}|${s.employee?.name||''}|${empIban}|${(s.netSalary||0).toFixed(2)}|AED|${month.replace('-','')}`);
+    });
+    lines.push(`EDF|${salaries.length}|${salaries.reduce((s,r)=>s+(r.netSalary||0),0).toFixed(2)}`);
+    const blob=new Blob([lines.join('\n')],{type:'text/plain'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=`WPS_SIF_${month}.txt`;
+    a.click();
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  return(<div>
+    <div className="alert alert-blue">WPS (Wage Protection System) SIF file format as per UAE Ministry of Human Resources requirements.</div>
+    <div className="card">
+      <div className="form-grid" style={{marginBottom:16}}>
+        <div className="form-group"><label>Salary Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div>
+      </div>
+      <div style={{display:'flex',gap:8}}>
+        <button className="btn btn-primary" onClick={generateSIF} disabled={!salaries.length}>Download WPS SIF File</button>
+        <span style={{fontSize:12,color:'#64748b',alignSelf:'center'}}>{salaries.length} employees for {month}</span>
+      </div>
+    </div>
+    {salaries.length>0&&<div className="card" style={{padding:0}}>
+      <div style={{padding:'12px 16px',borderBottom:'1px solid #f1f5f9',fontWeight:600,fontSize:13}}>
+        Salary Preview — {month}
+        <span style={{marginLeft:16,color:'#16a34a'}}>{aed(salaries.reduce((s,r)=>s+(r.netSalary||0),0))} total</span>
+      </div>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Emp #</th><th>Name</th><th>Basic</th><th>Allowances</th><th>Net Salary</th><th>Status</th></tr></thead>
+        <tbody>{salaries.map(s=><tr key={s.id}>
+          <td style={{color:'#14B8A6'}}>{s.employee?.empNo}</td>
+          <td style={{fontWeight:500}}>{s.employee?.name}</td>
+          <td>{aed(s.basicSalary)}</td>
+          <td style={{color:'#16a34a'}}>{aed((s.housing||0)+(s.transport||0)+(s.otherAllow||0))}</td>
+          <td style={{fontWeight:700}}>{aed(s.netSalary)}</td>
+          <td><span className={`badge badge-${s.status==='paid'?'green':s.status==='approved'?'teal':'yellow'}`}>{s.status}</span></td>
+        </tr>)}</tbody>
+      </table></div>
+    </div>}
+  </div>);
+}
+
+// ── Mobile Sidebar Toggle ──────────────────────────────────────────────────────
+function useMobileSidebar(){
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    function onResize(){if(window.innerWidth>768)setOpen(false);}
+    window.addEventListener('resize',onResize);
+    return()=>window.removeEventListener('resize',onResize);
+  },[]);
+  return{open,setOpen,toggle:()=>setOpen(o=>!o)};
+}
+
+// ── Dark Mode Toggle ───────────────────────────────────────────────────────────
+function DarkModeToggle(){
+  const [dark,setDark]=useState(()=>localStorage.getItem('erp_dark')==='1');
+  function toggle(){
+    const next=!dark;
+    setDark(next);
+    localStorage.setItem('erp_dark',next?'1':'0');
+    document.documentElement.setAttribute('data-theme',next?'dark':'light');
+    // Apply dark styles
+    if(next){
+      document.body.style.background='#0f172a';
+      document.body.style.color='#e2e8f0';
+    } else {
+      document.body.style.background='#f0f2f5';
+      document.body.style.color='#1e293b';
+    }
+  }
+  return(
+    <button onClick={toggle} style={{background:'none',border:'1px solid #e2e8f0',borderRadius:6,padding:'4px 10px',cursor:'pointer',fontSize:13,color:'#475569'}}>
+      {dark?'☀ Light':'🌙 Dark'}
+    </button>
+  );
+}
+
+// ── Password Change ────────────────────────────────────────────────────────────
+function ChangePassword(){
+  const [form,setForm]=useState({});
+  const [msg,setMsg]=useState('');
+  const [err,setErr]=useState('');
+  async function save(){
+    setMsg('');setErr('');
+    if(form.newPassword!==form.confirmPassword){setErr('Passwords do not match');return;}
+    if((form.newPassword||'').length<6){setErr('Password must be at least 6 characters');return;}
+    try{
+      await api('POST','/auth/change-password',{currentPassword:form.currentPassword,newPassword:form.newPassword});
+      setMsg('Password changed successfully!');setForm({});
+    }catch(e){setErr(e.message);}
+  }
+  return(<div>
+    <div className="card" style={{maxWidth:420}}>
+      <h3 style={{marginBottom:16}}>Change Password</h3>
+      {err&&<div className="alert alert-red">{err}</div>}
+      {msg&&<div className="alert alert-green">{msg}</div>}
+      <div className="form-grid">
+        <div className="form-group" style={{gridColumn:'1/-1'}}><label>Current Password</label><input type="password" value={form.currentPassword||''} onChange={e=>setForm({...form,currentPassword:e.target.value})}/></div>
+        <div className="form-group" style={{gridColumn:'1/-1'}}><label>New Password</label><input type="password" value={form.newPassword||''} onChange={e=>setForm({...form,newPassword:e.target.value})}/></div>
+        <div className="form-group" style={{gridColumn:'1/-1'}}><label>Confirm New Password</label><input type="password" value={form.confirmPassword||''} onChange={e=>setForm({...form,confirmPassword:e.target.value})}/></div>
+      </div>
+      <button className="btn btn-primary" style={{marginTop:16}} onClick={save}>Update Password</button>
+    </div>
+  </div>);
+}
+
+// ── Barcode Display ────────────────────────────────────────────────────────────
+function BarcodeDisplay({value,label}){
+  // Simple barcode using CSS bars representation
+  if(!value)return null;
+  const bars=value.split('').map(c=>c.charCodeAt(0).toString(2).padStart(8,'0')).join('');
+  return(
+    <div style={{textAlign:'center',padding:'8px',background:'#fff',border:'1px solid #e2e8f0',borderRadius:6,display:'inline-block'}}>
+      <div style={{display:'flex',gap:1,height:40,alignItems:'stretch',marginBottom:4}}>
+        {bars.slice(0,40).split('').map((b,i)=><div key={i} style={{width:2,background:b==='1'?'#000':'transparent'}}/>)}
+      </div>
+      <div style={{fontSize:11,fontFamily:'monospace',color:'#1e293b'}}>{value}</div>
+      {label&&<div style={{fontSize:10,color:'#64748b'}}>{label}</div>}
+    </div>
+  );
+}
+
+// ── Cycle Count Module ─────────────────────────────────────────────────────────
+function CycleCount(){
+  const [products,setProds]=useState([]);
+  const [counts,setCounts]=useState({});
+  const [submitted,setSubmitted]=useState(false);
+  const [loading,setLoading]=useState(false);
+  useEffect(()=>{api('GET','/products').then(setProds).catch(()=>{});},[]);
+  async function submit(){
+    setLoading(true);
+    try{
+      const items=products.map(p=>({productId:p.id,name:p.name,currentQty:p.stock,newQty:parseFloat(counts[p.id]??p.stock)||0}));
+      const diffs=items.filter(i=>i.newQty!==i.currentQty);
+      if(!diffs.length){alert('No differences found — all stock matches.');setLoading(false);return;}
+      await api('POST','/inventory/adjustments',{reason:'cycle count',items});
+      setSubmitted(true);alert(`Cycle count complete. ${diffs.length} product(s) adjusted.`);
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+  return(<div>
+    <div className="alert alert-blue">Count your physical stock and enter the actual quantities. Differences will be automatically recorded as stock adjustments.</div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={submit} disabled={loading||submitted}>{loading?<><Spinner/> Submitting...</>:'Submit Cycle Count'}</button>
+      {submitted&&<button className="btn btn-ghost" onClick={()=>{setSubmitted(false);setCounts({});}}>New Count</button>}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Product</th><th>Category</th><th>System Qty</th><th>Actual Count</th><th>Difference</th></tr></thead>
+      <tbody>{products.map(p=>{
+        const actual=counts[p.id]!==undefined?parseFloat(counts[p.id])||0:p.stock;
+        const diff=actual-p.stock;
+        return<tr key={p.id}>
+          <td style={{fontFamily:'monospace',color:'#14B8A6',fontSize:12}}>{p.code}</td>
+          <td style={{fontWeight:500}}>{p.name}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{p.category||'—'}</td>
+          <td style={{color:'#64748b'}}>{p.stock} {p.unit}</td>
+          <td><input type="number" defaultValue={p.stock} style={{width:90}} onChange={e=>setCounts({...counts,[p.id]:e.target.value})}/></td>
+          <td style={{fontWeight:600,color:diff>0?'#16a34a':diff<0?'#dc2626':'#94a3b8'}}>{diff>0?'+':''}{diff!==0?diff:'—'}</td>
+        </tr>;
+      })}</tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Recurring Expenses ─────────────────────────────────────────────────────────
+function RecurringExpenses(){
+  const [rows,setRows]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({frequency:'monthly',nextDate:new Date().toISOString().split('T')[0]});
+  const load=()=>api('GET','/expenses/recurring').then(setRows).catch(()=>{setRows([]);});
+  useEffect(()=>{load();},[]);
+  async function save(){try{await api('POST','/expenses/recurring',form);setModal(false);load();}catch(e){alert(e.message);}}
+  async function generate(id){try{await api('POST',`/expenses/recurring/${id}/generate`);alert('Expense generated!');load();}catch(e){alert(e.message);}}
+  const aed=n=>`AED ${(n||0).toFixed(2)}`;
+  return(<div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>setModal(true)}>+ Add Recurring Expense</button></div>
+    {rows.length===0&&<div className="alert alert-blue">Set up recurring expenses (rent, utilities, subscriptions) to auto-generate them each period.</div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Description</th><th>Category</th><th>Amount</th><th>Frequency</th><th>Next Date</th><th>Action</th></tr></thead>
+      <tbody>{rows.map(r=><tr key={r.id}>
+        <td style={{fontWeight:500}}>{r.description}</td>
+        <td>{r.category}</td>
+        <td style={{fontWeight:600}}>{aed(r.amount)}</td>
+        <td><span className="badge badge-blue">{r.frequency}</span></td>
+        <td style={{fontSize:12}}>{r.nextDate?new Date(r.nextDate).toLocaleDateString('en-AE'):'—'}</td>
+        <td><button className="btn btn-sm btn-primary" onClick={()=>generate(r.id)}>Generate Now</button></td>
+      </tr>)}
+      {rows.length===0&&<tr><td colSpan={6} className="empty">No recurring expenses set up</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:420}}><h2>Add Recurring Expense</h2>
+        <div className="form-grid">
+          {[['description','Description'],['category','Category'],['amount','Amount (AED)']].map(([k,l])=><div key={k} className="form-group"><label>{l}</label><input type={k==='amount'?'number':'text'} value={form[k]||''} onChange={e=>setForm({...form,[k]:e.target.value})}/></div>)}
+          <div className="form-group"><label>Frequency</label>
+            <select value={form.frequency} onChange={e=>setForm({...form,frequency:e.target.value})}>
+              {['weekly','monthly','quarterly','yearly'].map(f=><option key={f} value={f}>{f.charAt(0).toUpperCase()+f.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Next Due Date</label><input type="date" value={form.nextDate||''} onChange={e=>setForm({...form,nextDate:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}><button className="btn btn-primary" onClick={save}>Save</button><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button></div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Profit by Customer ─────────────────────────────────────────────────────────
+function ProfitByCustomer(){
+  const [rows,setRows]=useState([]);
+  useEffect(()=>{
+    api('GET','/reports/profit-by-customer').then(setRows).catch(()=>{});
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const max=Math.max(...rows.map(r=>r.revenue||0),1);
+  return(<div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Invoices</th><th>Revenue</th><th>Paid</th><th>Outstanding</th><th>Share</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td style={{fontWeight:500}}>{r.name}</td>
+          <td style={{color:'#64748b'}}>{r.invoiceCount||0}</td>
+          <td style={{fontWeight:600,color:'#16a34a'}}>{aed(r.revenue)}</td>
+          <td style={{color:'#0f766e'}}>{aed(r.paid)}</td>
+          <td style={{color:r.outstanding>0?'#dc2626':'#94a3b8'}}>{aed(r.outstanding)}</td>
+          <td style={{minWidth:100}}>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{flex:1,height:6,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${(r.revenue/max*100)||0}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:11,color:'#64748b'}}>{((r.revenue/rows.reduce((s,x)=>s+(x.revenue||0),0))*100||0).toFixed(1)}%</span>
+            </div>
+          </td>
+        </tr>
+      ))}
+      {rows.length===0&&<tr><td colSpan={6} className="empty">No data yet</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// NEW FEATURES v5 — Contracts, Email, Docs, Settings, Kanban, Auto PO
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Email Invoice Button (inline component) ───────────────────────────────────
+function EmailButton({type, id, defaultEmail, onSent}){
+  const [show,setShow]=useState(false);
+  const [email,setEmail]=useState(defaultEmail||'');
+  const [loading,setLoading]=useState(false);
+  const [result,setResult]=useState(null);
+
+  async function send(){
+    if(!email){alert('Enter email address');return;}
+    setLoading(true);setResult(null);
+    try{
+      const d=await api('POST',`/email/${type}/${id}`,{email});
+      setResult(d);
+      if(d.ok&&onSent)onSent();
+    }catch(e){setResult({error:e.message});}
+    setLoading(false);
+  }
+
+  return(
+    <div style={{position:'relative',display:'inline-block'}}>
+      <button className="btn btn-ghost btn-sm" onClick={()=>setShow(!show)} style={{color:'#2563eb',borderColor:'#2563eb'}}>
+        📧 Email
+      </button>
+      {show&&<div style={{position:'absolute',top:'100%',left:0,zIndex:500,marginTop:4,background:'#fff',border:'1px solid #e2e8f0',borderRadius:10,boxShadow:'0 8px 30px rgba(0,0,0,.12)',padding:16,minWidth:280}}>
+        <div style={{fontSize:13,fontWeight:700,marginBottom:10}}>Send by Email</div>
+        <div className="form-group" style={{marginBottom:10}}>
+          <label>Email Address</label>
+          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="customer@email.com"/>
+        </div>
+        {result&&<div style={{fontSize:12,padding:'6px 10px',borderRadius:6,marginBottom:8,background:result.ok?'#f0fdf4':result.note?'#fffbeb':'#fef2f2',color:result.ok?'#16a34a':result.note?'#d97706':'#dc2626'}}>
+          {result.ok?'Sent successfully!':result.note?`Note: ${result.note}`:result.error}
+        </div>}
+        <div style={{display:'flex',gap:6}}>
+          <button className="btn btn-primary btn-sm" onClick={send} disabled={loading}>{loading?<><Spinner/> Sending...</>:'Send'}</button>
+          <button className="btn btn-ghost btn-sm" onClick={()=>setShow(false)}>Cancel</button>
+        </div>
+      </div>}
+      {show&&<div style={{position:'fixed',inset:0,zIndex:499}} onClick={()=>setShow(false)}/>}
+    </div>
+  );
+}
+
+// ── Contract Management ────────────────────────────────────────────────────────
+function Contracts(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [suppliers,setSupps]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({type:'customer',renewalAlert:30});
+  const [filter,setFilter]=useState('all');
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  const load=()=>api('GET','/contracts').then(setRows).catch(()=>{});
+  useEffect(()=>{load();api('GET','/customers').then(setCusts);api('GET','/suppliers').then(setSupps);},[]);
+
+  async function save(){
+    try{await api('POST','/contracts',form);setModal(false);setForm({type:'customer',renewalAlert:30});load();}
+    catch(e){alert(e.message);}
+  }
+  async function terminate(id){
+    if(!window.confirm('Terminate this contract?'))return;
+    try{await api('DELETE',`/contracts/${id}`);load();}catch(e){alert(e.message);}
+  }
+
+  const filtered=filter==='all'?rows:filter==='expiring'?rows.filter(r=>r.daysLeft<=30&&r.daysLeft>=0):rows.filter(r=>r.status===filter);
+  const expiring=rows.filter(r=>r.daysLeft<=30&&r.daysLeft>=0&&r.status==='active').length;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Contracts</div><div className="value" style={{color:'#2563eb'}}>{rows.length}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#16a34a'}}>{rows.filter(r=>r.status==='active').length}</div></div>
+      <div className="stat"><div className="label">Expiring Soon</div><div className="value" style={{color:'#dc2626'}}>{expiring}</div></div>
+      <div className="stat"><div className="label">Total Value</div><div className="value" style={{color:'#7c3aed',fontSize:15}}>{aed(rows.reduce((s,r)=>s+(r.value||0),0))}</div></div>
+    </div>
+    {expiring>0&&<div className="alert alert-yellow">⚠ {expiring} contract(s) expiring within 30 days</div>}
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Contract</button>
+      {['all','active','expiring','expired','terminated'].map(f=>(
+        <button key={f} className={`btn btn-sm ${filter===f?'btn-primary':'btn-ghost'}`} onClick={()=>setFilter(f)}>
+          {f.charAt(0).toUpperCase()+f.slice(1)}
+          {f==='expiring'&&expiring>0&&<span style={{background:'#dc2626',color:'#fff',borderRadius:20,padding:'0 5px',fontSize:10,marginLeft:4}}>{expiring}</span>}
+        </button>
+      ))}
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({message:'What are key clauses to include in UAE business contracts? Include UAE law requirements.'})} disabled={aiL}>AI Tips {aiL&&<Spinner/>}</button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div className="card" style={{padding:0,marginTop:ai?16:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Number</th><th>Title</th><th>Party</th><th>Type</th><th>Start</th><th>End</th><th>Value</th><th>Days Left</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{filtered.map(r=>(
+        <tr key={r.id}>
+          <td style={{fontFamily:'monospace',color:'#14B8A6',fontSize:12}}>{r.number}</td>
+          <td style={{fontWeight:500}}>{r.title}</td>
+          <td style={{fontSize:12}}>{r.customerName||r.supplierName||'—'}</td>
+          <td><span className={`badge badge-${r.type==='customer'?'blue':'orange'}`}>{r.type}</span></td>
+          <td style={{fontSize:12}}>{r.startDate?new Date(r.startDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td style={{fontSize:12}}>{r.endDate?new Date(r.endDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td style={{fontWeight:500}}>{aed(r.value)}</td>
+          <td style={{color:r.daysLeft<=0?'#dc2626':r.daysLeft<=30?'#d97706':'#16a34a',fontWeight:600}}>
+            {r.daysLeft<0?'Expired':r.daysLeft===null?'—':`${r.daysLeft}d`}
+          </td>
+          <td><span className={`badge badge-${r.status==='active'?'green':r.status==='terminated'?'red':'gray'}`}>{r.status}</span></td>
+          <td style={{display:'flex',gap:4}}>
+            {r.status==='active'&&<button className="btn btn-sm btn-danger" onClick={()=>terminate(r.id)}>Terminate</button>}
+          </td>
+        </tr>
+      ))}
+      {filtered.length===0&&<tr><td colSpan={10} className="empty">No contracts found</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:580}}><h2>New Contract</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Contract Type</label>
+            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+              <option value="customer">Customer Contract</option>
+              <option value="supplier">Supplier Contract</option>
+              <option value="employment">Employment Contract</option>
+              <option value="rental">Rental/Lease</option>
+              <option value="service">Service Agreement</option>
+            </select>
+          </div>
+          <div className="form-group"><label>Title</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})}/></div>
+          {form.type==='customer'&&<div className="form-group"><label>Customer</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value})}>
+              <option value="">Select...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>}
+          {(form.type==='supplier'||form.type==='service')&&<div className="form-group"><label>Supplier</label>
+            <select value={form.supplierId||''} onChange={e=>setForm({...form,supplierId:e.target.value})}>
+              <option value="">Select...</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>}
+          <div className="form-group"><label>Contract Value (AED)</label><input type="number" value={form.value||''} onChange={e=>setForm({...form,value:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Start Date</label><input type="date" value={form.startDate||''} onChange={e=>setForm({...form,startDate:e.target.value})}/></div>
+          <div className="form-group"><label>End Date</label><input type="date" value={form.endDate||''} onChange={e=>setForm({...form,endDate:e.target.value})}/></div>
+          <div className="form-group"><label>Renewal Alert (days before)</label><input type="number" value={form.renewalAlert||30} onChange={e=>setForm({...form,renewalAlert:parseInt(e.target.value)||30})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description / Key Terms</label><textarea value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})} style={{minHeight:70}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Contract</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Employee Document Upload ───────────────────────────────────────────────────
+function EmployeeDocuments({employeeId, employeeName}){
+  const [docs,setDocs]=useState([]);
+  const [uploading,setUploading]=useState(false);
+  const [docType,setDocType]=useState('passport');
+  const load=()=>api('GET',`/emp-docs/${employeeId}`).then(setDocs).catch(()=>{});
+  useEffect(()=>{if(employeeId)load();},[employeeId]);
+
+  const token=localStorage.getItem('erp_token');
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+
+  async function handleUpload(e){
+    const file=e.target.files[0];
+    if(!file)return;
+    setUploading(true);
+    try{
+      const fd=new FormData();fd.append('file',file);fd.append('docType',docType);
+      const res=await fetch(`${BASE}/api/emp-docs/${employeeId}`,{
+        method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd
+      });
+      const d=await res.json();
+      if(!res.ok)throw new Error(d.error||'Upload failed');
+      load();
+    }catch(ex){alert(ex.message);}
+    setUploading(false);e.target.value='';
+  }
+
+  function download(docId,originalName){
+    const a=document.createElement('a');
+    a.href=`${BASE}/api/emp-docs/${employeeId}/download/${docId}`;
+    // Use fetch with auth
+    fetch(a.href,{headers:{Authorization:`Bearer ${token}`}}).then(r=>r.blob()).then(blob=>{
+      const u=URL.createObjectURL(blob);const link=document.createElement('a');
+      link.href=u;link.download=originalName;link.click();URL.revokeObjectURL(u);
+    });
+  }
+
+  async function deleteDoc(docId){
+    if(!window.confirm('Delete this document?'))return;
+    try{await api('DELETE',`/emp-docs/${employeeId}/${docId}`);load();}catch(e){alert(e.message);}
+  }
+
+  const DOC_TYPES=['passport','visa','emirates_id','labour_card','contract','degree','insurance','noc','other'];
+  const docColor={passport:'blue',visa:'green',emirates_id:'purple',labour_card:'orange',contract:'teal',other:'gray'};
+
+  return(<div>
+    <div style={{display:'flex',gap:10,marginBottom:16,flexWrap:'wrap',alignItems:'flex-end'}}>
+      <div className="form-group">
+        <label>Document Type</label>
+        <select value={docType} onChange={e=>setDocType(e.target.value)} style={{width:160}}>
+          {DOC_TYPES.map(t=><option key={t} value={t}>{t.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}</option>)}
+        </select>
+      </div>
+      <label style={{display:'flex',alignItems:'center',gap:6,background:'#14B8A6',color:'#fff',padding:'8px 14px',borderRadius:7,cursor:'pointer',fontSize:13,fontWeight:600}}>
+        {uploading?<><Spinner/> Uploading...</>:<>📎 Upload Document</>}
+        <input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" style={{display:'none'}} onChange={handleUpload} disabled={uploading}/>
+      </label>
+    </div>
+    {docs.length===0&&<div className="empty">No documents uploaded yet</div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(200px,1fr))',gap:12}}>
+      {docs.map(d=>(
+        <div key={d.id} className="card" style={{padding:14}}>
+          <div style={{fontSize:24,marginBottom:8}}>
+            {d.originalName?.endsWith('.pdf')?'📄':d.originalName?.match(/\.(jpg|jpeg|png)$/i)?'🖼':'📎'}
+          </div>
+          <span className={`badge badge-${docColor[d.docType]||'gray'}`} style={{marginBottom:6,display:'inline-block'}}>
+            {d.docType?.replace(/_/g,' ')}
+          </span>
+          <div style={{fontSize:12,color:'#64748b',marginBottom:8,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{d.originalName}</div>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:10}}>{new Date(d.uploadedAt).toLocaleDateString('en-AE')}</div>
+          <div style={{display:'flex',gap:6}}>
+            <button className="btn btn-sm btn-primary" onClick={()=>download(d.id,d.originalName)}>Download</button>
+            <button className="btn btn-sm btn-danger" onClick={()=>deleteDoc(d.id)}>Delete</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>);
+}
+
+// ── Enhanced Settings ──────────────────────────────────────────────────────────
+function CompanySettings(){
+  const [tab,setTab]=useState('company');
+  const TABS=[['company','Company'],['invoice','Invoice'],['email','Email / SMTP'],['bank','Bank / WPS'],['logo','Logo']];
+  const COMPS={company:CompanyInfoSettings,invoice:InvoiceSettings,email:EmailSettings,bank:BankSettings,logo:LogoSettings};
+  const Comp=COMPS[tab]||CompanyInfoSettings;
+  return(<div>
+    <div className="tabs" style={{flexWrap:'wrap'}}>
+      {TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+    </div>
+    <Comp/>
+  </div>);
+}
+
+function useSettings(){
+  const [settings,setSettings]=useState({});
+  const [loading,setLoading]=useState(false);
+  const [saved,setSaved]=useState(false);
+  useEffect(()=>{api('GET','/settings/company').then(setSettings).catch(()=>{});},[]);
+  async function save(data){
+    setLoading(true);setSaved(false);
+    try{await api('POST','/settings/company',{...settings,...data});setSaved(true);setSettings(s=>({...s,...data}));setTimeout(()=>setSaved(false),3000);}
+    catch(e){alert(e.message);}
+    setLoading(false);
+  }
+  return{settings,setSettings,save,loading,saved};
+}
+
+function CompanyInfoSettings(){
+  const {settings,setSettings,save,loading,saved}=useSettings();
+  return(<div className="card" style={{maxWidth:600}}>
+    <h3 style={{marginBottom:16}}>Company Information</h3>
+    {saved&&<div className="alert alert-green">Settings saved!</div>}
+    <div className="form-grid">
+      {[['companyName','Company Name'],['address','Address'],['phone','Phone'],['email','Email'],['website','Website'],['trn','TRN (VAT Number)'],['currency','Currency'],['vatRate','VAT Rate (%)'],['financialYearStart','Financial Year Start (MM-DD)']].map(([k,l])=>(
+        <div key={k} className="form-group"><label>{l}</label>
+          <input value={settings[k]||''} onChange={e=>setSettings({...settings,[k]:e.target.value})}/>
+        </div>
+      ))}
+    </div>
+    <button className="btn btn-primary" style={{marginTop:16}} onClick={()=>save(settings)} disabled={loading}>{loading?'Saving...':'Save Settings'}</button>
+  </div>);
+}
+
+function InvoiceSettings(){
+  const {settings,setSettings,save,loading,saved}=useSettings();
+  return(<div className="card" style={{maxWidth:600}}>
+    <h3 style={{marginBottom:16}}>Invoice Settings</h3>
+    {saved&&<div className="alert alert-green">Settings saved!</div>}
+    <div className="form-grid">
+      {[['invoicePrefix','Invoice Prefix (e.g. INV)'],['invoiceTerms','Payment Terms'],['invoiceFooter','Invoice Footer Note']].map(([k,l])=>(
+        <div key={k} className="form-group" style={{gridColumn:'1/-1'}}><label>{l}</label>
+          <input value={settings[k]||''} onChange={e=>setSettings({...settings,[k]:e.target.value})}/>
+        </div>
+      ))}
+    </div>
+    <button className="btn btn-primary" style={{marginTop:16}} onClick={()=>save(settings)} disabled={loading}>{loading?'Saving...':'Save'}</button>
+  </div>);
+}
+
+function EmailSettings(){
+  const {settings,setSettings,save,loading,saved}=useSettings();
+  const [testing,setTesting]=useState(false);
+  const [testResult,setTestResult]=useState(null);
+  async function testEmail(){
+    setTesting(true);setTestResult(null);
+    try{const r=await api('POST','/settings/test-email',{testEmail:settings.email});setTestResult(r);}
+    catch(e){setTestResult({error:e.message});}
+    setTesting(false);
+  }
+  return(<div className="card" style={{maxWidth:600}}>
+    <h3 style={{marginBottom:16}}>Email / SMTP Settings</h3>
+    {saved&&<div className="alert alert-green">Settings saved!</div>}
+    <div className="alert alert-blue">Configure SMTP to send invoices and notifications by email. Use Gmail, Outlook, or your hosting SMTP.</div>
+    <div className="form-grid">
+      {[['smtpHost','SMTP Host (e.g. smtp.gmail.com)'],['smtpPort','SMTP Port (587 or 465)'],['smtpUser','SMTP Username / Email'],['smtpPass','SMTP Password / App Password']].map(([k,l])=>(
+        <div key={k} className="form-group"><label>{l}</label>
+          <input type={k==='smtpPass'?'password':'text'} value={settings[k]||''} onChange={e=>setSettings({...settings,[k]:e.target.value})}/>
+        </div>
+      ))}
+    </div>
+    {testResult&&<div className={`alert alert-${testResult.ok?'green':testResult.note?'yellow':'red'}`} style={{marginTop:12}}>
+      {testResult.ok?'Test email sent!':testResult.note||testResult.error}
+    </div>}
+    <div style={{display:'flex',gap:8,marginTop:16}}>
+      <button className="btn btn-primary" onClick={()=>save(settings)} disabled={loading}>{loading?'Saving...':'Save'}</button>
+      <button className="btn btn-ghost" onClick={testEmail} disabled={testing}>{testing?'Sending...':'Send Test Email'}</button>
+    </div>
+    <div style={{marginTop:16,padding:12,background:'#f8fafc',borderRadius:8,fontSize:12,color:'#64748b'}}>
+      <strong>Gmail tip:</strong> Use an App Password (not your regular password). Go to Google Account → Security → 2-Step Verification → App passwords.
+    </div>
+  </div>);
+}
+
+function BankSettings(){
+  const {settings,setSettings,save,loading,saved}=useSettings();
+  return(<div className="card" style={{maxWidth:600}}>
+    <h3 style={{marginBottom:16}}>Bank & WPS Settings</h3>
+    {saved&&<div className="alert alert-green">Settings saved!</div>}
+    <div className="alert alert-blue">Bank details are used for WPS SIF file generation and invoice payment instructions.</div>
+    <div className="form-grid">
+      {[['bankName','Bank Name'],['bankAccount','Account Number'],['iban','IBAN'],['bankCode','Bank Code (for WPS SIF)']].map(([k,l])=>(
+        <div key={k} className="form-group"><label>{l}</label>
+          <input value={settings[k]||''} onChange={e=>setSettings({...settings,[k]:e.target.value})}/>
+        </div>
+      ))}
+    </div>
+    <button className="btn btn-primary" style={{marginTop:16}} onClick={()=>save(settings)} disabled={loading}>{loading?'Saving...':'Save'}</button>
+  </div>);
+}
+
+function LogoSettings(){
+  const {settings,save,loading,saved}=useSettings();
+  const [uploading,setUploading]=useState(false);
+  const [preview,setPreview]=useState(settings.logoUrl||null);
+  const token=localStorage.getItem('erp_token');
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+
+  async function uploadLogo(e){
+    const file=e.target.files[0];if(!file)return;
+    setUploading(true);
+    try{
+      const fd=new FormData();fd.append('logo',file);
+      const res=await fetch(`${BASE}/api/settings/logo`,{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd});
+      const d=await res.json();
+      if(!res.ok)throw new Error(d.error);
+      setPreview(`${BASE}${d.logoUrl}`);
+      alert('Logo uploaded successfully!');
+    }catch(ex){alert(ex.message);}
+    setUploading(false);
+  }
+
+  return(<div className="card" style={{maxWidth:500}}>
+    <h3 style={{marginBottom:16}}>Company Logo</h3>
+    {(preview||settings.logoUrl)&&<div style={{marginBottom:16,padding:16,background:'#f8fafc',borderRadius:8,textAlign:'center'}}>
+      <img src={preview||`${BASE}${settings.logoUrl}`} alt="Company Logo" style={{maxHeight:80,maxWidth:200,objectFit:'contain'}}/>
+      <div style={{fontSize:11,color:'#94a3b8',marginTop:6}}>Current logo</div>
+    </div>}
+    <label style={{display:'flex',alignItems:'center',gap:8,padding:'12px 16px',border:'2px dashed #e2e8f0',borderRadius:8,cursor:'pointer',justifyContent:'center',background:'#f8fafc'}}>
+      {uploading?<><Spinner/> Uploading...</>:<><span style={{fontSize:20}}>🖼</span> Upload Logo (PNG/JPG, max 2MB)</>}
+      <input type="file" accept=".png,.jpg,.jpeg,.svg" style={{display:'none'}} onChange={uploadLogo} disabled={uploading}/>
+    </label>
+    <div style={{marginTop:12,fontSize:12,color:'#64748b'}}>Logo will appear on invoices, quotations, and reports.</div>
+  </div>);
+}
+
+// ── CRM Kanban Pipeline ────────────────────────────────────────────────────────
+function CRMKanban(){
+  const [leads,setLeads]=useState([]);
+  const [dragging,setDragging]=useState(null);
+  const STAGES=['new','contacted','qualified','proposal','won','lost'];
+  const stageColor={new:'gray',contacted:'blue',qualified:'purple',proposal:'yellow',won:'green',lost:'red'};
+  const stageLabel={new:'New',contacted:'Contacted',qualified:'Qualified',proposal:'Proposal Sent',won:'Won',lost:'Lost'};
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  const load=()=>api('GET','/crm/leads').then(setLeads).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function moveLead(leadId, newStatus){
+    try{await api('PATCH',`/crm/leads/${leadId}`,{status:newStatus});load();}catch(e){console.error(e);}
+  }
+
+  function onDragStart(e, leadId){ setDragging(leadId); e.dataTransfer.effectAllowed='move'; }
+  function onDrop(e, stage){ e.preventDefault(); if(dragging)moveLead(dragging,stage); setDragging(null); }
+  function onDragOver(e){ e.preventDefault(); e.dataTransfer.dropEffect='move'; }
+
+  const totalWon=leads.filter(l=>l.status==='won').reduce((s,l)=>s+(l.estimatedValue||0),0);
+  const pipeline=leads.filter(l=>!['won','lost'].includes(l.status)).reduce((s,l)=>s+(l.estimatedValue||0),0);
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)',marginBottom:16}}>
+      <div className="stat"><div className="label">Total Leads</div><div className="value" style={{color:'#2563eb'}}>{leads.length}</div></div>
+      <div className="stat"><div className="label">Pipeline Value</div><div className="value" style={{color:'#7c3aed',fontSize:15}}>{aed(pipeline)}</div></div>
+      <div className="stat"><div className="label">Won Value</div><div className="value" style={{color:'#16a34a',fontSize:15}}>{aed(totalWon)}</div></div>
+      <div className="stat"><div className="label">Win Rate</div><div className="value" style={{color:'#0f766e'}}>{leads.length>0?((leads.filter(l=>l.status==='won').length/leads.length)*100).toFixed(0):0}%</div></div>
+    </div>
+    <div style={{display:'flex',gap:12,overflowX:'auto',paddingBottom:8}}>
+      {STAGES.map(stage=>{
+        const stageLeads=leads.filter(l=>l.status===stage);
+        const stageValue=stageLeads.reduce((s,l)=>s+(l.estimatedValue||0),0);
+        return(
+          <div key={stage} style={{minWidth:200,flex:'0 0 200px'}}
+            onDragOver={onDragOver} onDrop={e=>onDrop(e,stage)}>
+            <div style={{background:'#f8fafc',borderRadius:'8px 8px 0 0',padding:'8px 12px',border:'1px solid #e2e8f0',borderBottom:'none'}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+                <span className={`badge badge-${stageColor[stage]}`}>{stageLabel[stage]}</span>
+                <span style={{fontSize:12,color:'#64748b'}}>{stageLeads.length}</span>
+              </div>
+              {stageValue>0&&<div style={{fontSize:11,color:'#94a3b8',marginTop:3}}>{aed(stageValue)}</div>}
+            </div>
+            <div style={{minHeight:300,background:'#f8fafc',borderRadius:'0 0 8px 8px',border:'1px solid #e2e8f0',padding:8,display:'flex',flexDirection:'column',gap:8}}>
+              {stageLeads.map(l=>(
+                <div key={l.id} draggable onDragStart={e=>onDragStart(e,l.id)}
+                  style={{background:'#fff',borderRadius:8,padding:12,border:'1px solid #e2e8f0',cursor:'grab',boxShadow:'0 1px 3px rgba(0,0,0,.06)',transition:'.15s'}}
+                  onMouseOver={e=>e.currentTarget.style.boxShadow='0 3px 10px rgba(0,0,0,.1)'}
+                  onMouseOut={e=>e.currentTarget.style.boxShadow='0 1px 3px rgba(0,0,0,.06)'}>
+                  <div style={{fontWeight:600,fontSize:13,color:'#1e293b',marginBottom:3}}>{l.name}</div>
+                  <div style={{fontSize:11,color:'#64748b',marginBottom:4}}>{l.company||'—'}</div>
+                  {l.estimatedValue>0&&<div style={{fontSize:12,fontWeight:700,color:'#16a34a'}}>{aed(l.estimatedValue)}</div>}
+                  {l.followUpDate&&<div style={{fontSize:11,color:new Date(l.followUpDate)<new Date()?'#dc2626':'#94a3b8',marginTop:4}}>
+                    📅 {new Date(l.followUpDate).toLocaleDateString('en-AE')}
+                  </div>}
+                </div>
+              ))}
+              {stageLeads.length===0&&<div style={{textAlign:'center',color:'#cbd5e1',fontSize:12,padding:'20px 0'}}>Drop here</div>}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+    <div style={{marginTop:12,fontSize:12,color:'#94a3b8'}}>💡 Drag and drop leads between stages to update their status</div>
+  </div>);
+}
+
+// ── Auto Purchase Order from Low Stock ────────────────────────────────────────
+function AutoPurchaseOrder(){
+  const [lowStock,setLowStock]=useState([]);
+  const [suppliers,setSupps]=useState([]);
+  const [selected,setSelected]=useState({});
+  const [suppMap,setSuppMap]=useState({});
+  const [loading,setLoading]=useState(false);
+
+  useEffect(()=>{
+    api('GET','/inventory/summary').then(d=>setLowStock(d.lowStockItems||[])).catch(()=>{});
+    api('GET','/suppliers').then(setSupps);
+  },[]);
+
+  async function createPO(){
+    const items=lowStock.filter(p=>selected[p.id]);
+    if(!items.length){alert('Select at least one product');return;}
+    setLoading(true);
+    try{
+      for(const item of items){
+        const supp=suppMap[item.id]||'';
+        const supplierName=suppliers.find(s=>s.id===supp)?.name||'TBD';
+        const reorderQty=Math.max((item.minStock||0)*2-item.stock,1);
+        await api('POST','/lpo',{
+          supplier: supplierName,
+          items:[{description:item.name,qty:reorderQty,unitPrice:item.costPrice||0,vatRate:item.vatRate||5}],
+          subtotal:reorderQty*(item.costPrice||0),
+          total:reorderQty*(item.costPrice||0)*1.05,
+          notes:`Auto-generated from low stock alert. Current stock: ${item.stock} ${item.unit}`
+        });
+      }
+      alert(`${items.length} Purchase Order(s) created!`);
+      setSelected({});
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+
+  const aed=n=>`AED ${(n||0).toFixed(2)}`;
+  return(<div>
+    <div className="alert alert-yellow">⚠ These products are at or below minimum stock level. Select items to auto-create Purchase Orders.</div>
+    {lowStock.length===0&&<div className="empty">All stock levels are OK — no items below minimum</div>}
+    {lowStock.length>0&&<>
+      <div className="toolbar">
+        <button className="btn btn-primary" onClick={createPO} disabled={loading||!Object.values(selected).some(Boolean)}>
+          {loading?<><Spinner/> Creating...</>:`Create PO for ${Object.values(selected).filter(Boolean).length} selected`}
+        </button>
+        <button className="btn btn-ghost" onClick={()=>setSelected(Object.fromEntries(lowStock.map(p=>[p.id,true])))}>Select All</button>
+        <button className="btn btn-ghost" onClick={()=>setSelected({})}>Clear</button>
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th><input type="checkbox" onChange={e=>setSelected(Object.fromEntries(lowStock.map(p=>[p.id,e.target.checked])))}/></th><th>Product</th><th>Category</th><th>Current Stock</th><th>Min Stock</th><th>Order Qty</th><th>Est. Cost</th><th>Supplier</th></tr></thead>
+        <tbody>{lowStock.map(p=>{
+          const reorderQty=Math.max((p.minStock||0)*2-p.stock,1);
+          return<tr key={p.id}>
+            <td><input type="checkbox" checked={!!selected[p.id]} onChange={e=>setSelected({...selected,[p.id]:e.target.checked})}/></td>
+            <td style={{fontWeight:500}}>{p.name}</td>
+            <td style={{fontSize:12,color:'#64748b'}}>{p.category||'—'}</td>
+            <td style={{color:'#dc2626',fontWeight:600}}>{p.stock} {p.unit}</td>
+            <td style={{color:'#64748b'}}>{p.minStock}</td>
+            <td style={{color:'#2563eb',fontWeight:600}}>{reorderQty}</td>
+            <td>{aed(reorderQty*(p.costPrice||0))}</td>
+            <td><select value={suppMap[p.id]||''} onChange={e=>setSuppMap({...suppMap,[p.id]:e.target.value})} style={{fontSize:12,width:150}}>
+              <option value="">Select supplier...</option>
+              {suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            </select></td>
+          </tr>;
+        })}</tbody>
+      </table></div></div>
+    </>}
+  </div>);
+}
+
+// ── Recurring Invoices ─────────────────────────────────────────────────────────
+function RecurringInvoices(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({frequency:'monthly',items:[{description:'',qty:1,unitPrice:0,vatRate:5}]});
+
+  const load=()=>api('GET','/invoices/recurring').then(setRows).catch(()=>{setRows([]);});
+  useEffect(()=>{load();api('GET','/customers').then(setCusts);},[]);
+
+  async function save(){try{await api('POST','/invoices/recurring',form);setModal(false);load();}catch(e){alert(e.message);}}
+  async function generate(id){try{const r=await api('POST',`/invoices/recurring/${id}/generate`);alert(`Invoice ${r.number} created!`);load();}catch(e){alert(e.message);}}
+  async function toggle(id,active){try{await api('PATCH',`/invoices/recurring/${id}`,{active:active?0:1});load();}catch(e){alert(e.message);}}
+
+  function updateItem(i,k,v){const items=[...form.items];items[i]={...items[i],[k]:v};setForm({...form,items});}
+  const aed=n=>`AED ${(n||0).toFixed(2)}`;
+
+  return(<div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>setModal(true)}>+ Add Recurring Invoice</button></div>
+    {rows.length===0&&<div className="alert alert-blue">Set up recurring invoices for retainer clients, monthly subscriptions, or regular services.</div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Description</th><th>Amount</th><th>Frequency</th><th>Next Date</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=><tr key={r.id}>
+        <td style={{fontWeight:500}}>{r.customerName||'—'}</td>
+        <td style={{fontSize:12}}>{r.description||'—'}</td>
+        <td style={{fontWeight:600}}>{aed(r.total)}</td>
+        <td><span className="badge badge-blue">{r.frequency}</span></td>
+        <td style={{fontSize:12}}>{r.nextDate?new Date(r.nextDate).toLocaleDateString('en-AE'):'—'}</td>
+        <td><span className={`badge badge-${r.active?'green':'gray'}`}>{r.active?'Active':'Paused'}</span></td>
+        <td style={{display:'flex',gap:4}}>
+          <button className="btn btn-sm btn-primary" onClick={()=>generate(r.id)}>Generate</button>
+          <button className={`btn btn-sm ${r.active?'btn-ghost':'btn-primary'}`} onClick={()=>toggle(r.id,r.active)}>{r.active?'Pause':'Resume'}</button>
+        </td>
+      </tr>)}
+      {rows.length===0&&<tr><td colSpan={7} className="empty">No recurring invoices set up</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:600}}><h2>Add Recurring Invoice</h2>
+        <div className="form-grid" style={{marginBottom:16}}>
+          <div className="form-group"><label>Customer</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value})}>
+              <option value="">Select...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Frequency</label>
+            <select value={form.frequency} onChange={e=>setForm({...form,frequency:e.target.value})}>
+              {['weekly','monthly','quarterly','yearly'].map(f=><option key={f} value={f}>{f.charAt(0).toUpperCase()+f.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>First Invoice Date</label><input type="date" value={form.nextDate||''} onChange={e=>setForm({...form,nextDate:e.target.value})}/></div>
+          <div className="form-group"><label>Payment Terms (days)</label><input type="number" value={form.paymentDays||30} onChange={e=>setForm({...form,paymentDays:parseInt(e.target.value)||30})}/></div>
+        </div>
+        {form.items.map((it,i)=><div key={i} style={{display:'flex',gap:8,marginBottom:8,alignItems:'flex-end'}}>
+          <div className="form-group" style={{flex:2}}>{i===0&&<label>Description</label>}<input value={it.description||''} onChange={e=>updateItem(i,'description',e.target.value)}/></div>
+          <div className="form-group" style={{width:70}}>{i===0&&<label>Qty</label>}<input type="number" value={it.qty||1} onChange={e=>updateItem(i,'qty',parseFloat(e.target.value)||1)}/></div>
+          <div className="form-group" style={{width:100}}>{i===0&&<label>Unit Price</label>}<input type="number" value={it.unitPrice||''} onChange={e=>updateItem(i,'unitPrice',parseFloat(e.target.value)||0)}/></div>
+          <div className="form-group" style={{width:70}}>{i===0&&<label>VAT%</label>}<input type="number" value={it.vatRate||5} onChange={e=>updateItem(i,'vatRate',parseFloat(e.target.value)||5)}/></div>
+        </div>)}
+        <button className="btn btn-ghost btn-sm" onClick={()=>setForm({...form,items:[...form.items,{description:'',qty:1,unitPrice:0,vatRate:5}]})} style={{marginBottom:14}}>+ Add Line</button>
+        <div style={{display:'flex',gap:8}}>
+          <button className="btn btn-primary" onClick={save}>Save</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// v6 NEW FEATURES — More Power for Each Module
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Calendar View (Cross-module - shows invoices, follow-ups, contracts, salaries) ──
+function CalendarView(){
+  const [events,setEvents]=useState([]);
+  const [month,setMonth]=useState(new Date());
+  const [selected,setSelected]=useState(null);
+
+  useEffect(()=>{
+    const all=[];
+    Promise.all([
+      api('GET','/invoices').catch(()=>[]),
+      api('GET','/crm/leads').catch(()=>[]),
+      api('GET','/contracts').catch(()=>[]),
+      api('GET','/pdc').catch(()=>[]),
+      api('GET','/employees').catch(()=>[]),
+    ]).then(([invs,leads,contracts,cheques,emps])=>{
+      invs.forEach(i=>{
+        if(i.dueDate)all.push({date:i.dueDate,type:'invoice',title:`Invoice ${i.number} due`,color:'#dc2626',data:i});
+      });
+      leads.forEach(l=>{
+        if(l.followUpDate)all.push({date:l.followUpDate,type:'followup',title:`Follow-up: ${l.name}`,color:'#2563eb',data:l});
+      });
+      contracts.forEach(c=>{
+        if(c.endDate)all.push({date:c.endDate,type:'contract',title:`Contract ends: ${c.title}`,color:'#7c3aed',data:c});
+      });
+      cheques.forEach(p=>{
+        if(p.chequeDate&&p.status==='pending')all.push({date:p.chequeDate,type:'cheque',title:`PDC ${p.chequeNo} (${p.party})`,color:'#d97706',data:p});
+      });
+      emps.forEach(e=>{
+        ['passportExpiry','visaExpiry','emiratesExpiry'].forEach(field=>{
+          if(e[field]){
+            all.push({date:e[field],type:'doc',title:`${e.name} — ${field.replace('Expiry','')}`,color:'#16a34a',data:e});
+          }
+        });
+      });
+      setEvents(all);
+    });
+  },[]);
+
+  const year=month.getFullYear(),m=month.getMonth();
+  const firstDay=new Date(year,m,1).getDay();
+  const daysInMonth=new Date(year,m+1,0).getDate();
+  const today=new Date();today.setHours(0,0,0,0);
+
+  const days=[];
+  for(let i=0;i<firstDay;i++)days.push(null);
+  for(let d=1;d<=daysInMonth;d++)days.push(d);
+
+  function getEvents(day){
+    if(!day)return[];
+    const dateStr=`${year}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    return events.filter(e=>e.date&&e.date.startsWith(dateStr));
+  }
+
+  return(<div>
+    <div className="toolbar">
+      <button className="btn btn-ghost btn-sm" onClick={()=>setMonth(new Date(year,m-1,1))}>← Previous</button>
+      <h3 style={{margin:0}}>{month.toLocaleDateString('en-AE',{month:'long',year:'numeric'})}</h3>
+      <button className="btn btn-ghost btn-sm" onClick={()=>setMonth(new Date(year,m+1,1))}>Next →</button>
+      <button className="btn btn-primary btn-sm" onClick={()=>setMonth(new Date())}>Today</button>
+      <span style={{marginLeft:'auto',fontSize:12,color:'#64748b'}}>{events.length} events this month</span>
+    </div>
+    <div className="card" style={{padding:0}}>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)',background:'#f8fafc',borderBottom:'1px solid #e2e8f0'}}>
+        {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div key={d} style={{padding:'10px',textAlign:'center',fontSize:11,fontWeight:700,color:'#64748b',textTransform:'uppercase'}}>{d}</div>)}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(7,1fr)'}}>
+        {days.map((d,i)=>{
+          const dEvents=getEvents(d);
+          const isToday=d&&new Date(year,m,d).getTime()===today.getTime();
+          return(
+            <div key={i} style={{minHeight:90,padding:6,borderBottom:'1px solid #f1f5f9',borderRight:'1px solid #f1f5f9',background:isToday?'#f0fdf4':'#fff',position:'relative'}}>
+              {d&&<>
+                <div style={{fontSize:12,fontWeight:isToday?700:500,color:isToday?'#14B8A6':'#475569',marginBottom:4}}>{d}</div>
+                {dEvents.slice(0,3).map((e,j)=>(
+                  <div key={j} onClick={()=>setSelected(e)}
+                    style={{fontSize:10,padding:'2px 5px',marginBottom:2,borderRadius:3,background:e.color+'20',color:e.color,cursor:'pointer',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+                    {e.title}
+                  </div>
+                ))}
+                {dEvents.length>3&&<div style={{fontSize:10,color:'#94a3b8',textAlign:'center'}}>+{dEvents.length-3} more</div>}
+              </>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+    {selected&&<div className="modal-bg" onClick={()=>setSelected(null)}>
+      <div className="modal" style={{maxWidth:420}}>
+        <h2 style={{color:selected.color}}>{selected.title}</h2>
+        <div style={{fontSize:13,color:'#64748b',marginBottom:14}}>Date: {new Date(selected.date).toLocaleDateString('en-AE')}</div>
+        <span className="badge badge-blue">{selected.type}</span>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Quick Actions Bar (Floating Action Button) ─────────────────────────────────
+function QuickActions({onNavigate}){
+  const [open,setOpen]=useState(false);
+  const actions=[
+    {label:'New Invoice',     icon:'🧾',color:'#14B8A6',page:'invoices'},
+    {label:'New Customer',    icon:'👥',color:'#2563eb',page:'customers'},
+    {label:'New Expense',     icon:'💸',color:'#dc2626',page:'expenses'},
+    {label:'New Lead',        icon:'🎯',color:'#7c3aed',page:'crm'},
+    {label:'New Quotation',   icon:'📃',color:'#0f766e',page:'quotations'},
+  ];
+  return(
+    <div style={{position:'fixed',bottom:20,right:20,zIndex:900}}>
+      {open&&actions.map((a,i)=>(
+        <div key={a.page} style={{position:'absolute',bottom:60+i*50,right:0,animation:'slideUp .2s'}}>
+          <div onClick={()=>{onNavigate&&onNavigate(a.page);setOpen(false);}}
+            style={{display:'flex',alignItems:'center',gap:10,background:'#fff',padding:'8px 14px',borderRadius:24,boxShadow:'0 3px 12px rgba(0,0,0,.15)',cursor:'pointer',whiteSpace:'nowrap'}}>
+            <span style={{fontSize:16}}>{a.icon}</span>
+            <span style={{fontSize:13,fontWeight:600,color:a.color}}>{a.label}</span>
+          </div>
+        </div>
+      ))}
+      <button onClick={()=>setOpen(!open)} style={{width:54,height:54,borderRadius:'50%',background:'#14B8A6',color:'#fff',border:'none',cursor:'pointer',fontSize:24,boxShadow:'0 3px 12px rgba(20,184,166,.4)',transform:open?'rotate(45deg)':'none',transition:'.2s'}}>+</button>
+    </div>
+  );
+}
+
+// ── Bank Reconciliation ────────────────────────────────────────────────────────
+function BankReconciliation(){
+  const [bankBalance,setBankBalance]=useState('');
+  const [transactions,setTransactions]=useState([]);
+  const [matched,setMatched]=useState({});
+  const [loading,setLoading]=useState(false);
+
+  function handleCSV(e){
+    const file=e.target.files[0];
+    if(!file)return;
+    setLoading(true);
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const text=reader.result;
+      const lines=text.split('\n').filter(l=>l.trim());
+      const rows=lines.slice(1).map((line,i)=>{
+        const cols=line.split(',').map(c=>c.replace(/"/g,'').trim());
+        return{
+          id:i,
+          date:cols[0]||'',
+          description:cols[1]||cols[2]||'',
+          amount:parseFloat(cols[2]||cols[3]||0)||0,
+          type:parseFloat(cols[2]||cols[3]||0)>=0?'credit':'debit',
+        };
+      });
+      setTransactions(rows);
+      setLoading(false);
+    };
+    reader.readAsText(file);
+  }
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const totalCredit=transactions.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
+  const totalDebit=Math.abs(transactions.filter(t=>t.amount<0).reduce((s,t)=>s+t.amount,0));
+  return(<div>
+    <div className="alert alert-blue">Upload bank statement CSV file (Date, Description, Amount columns) to reconcile with your books.</div>
+    <div className="card">
+      <div className="form-grid" style={{marginBottom:16}}>
+        <div className="form-group"><label>Statement Bank Balance</label><input type="number" value={bankBalance} onChange={e=>setBankBalance(e.target.value)} placeholder="0.00"/></div>
+        <div className="form-group">
+          <label>Upload Bank Statement (CSV)</label>
+          <label style={{display:'inline-block',padding:'6px 14px',background:'#14B8A6',color:'#fff',borderRadius:7,cursor:'pointer',fontSize:13,fontWeight:600}}>
+            {loading?<><Spinner/> Loading...</>:'📂 Choose CSV File'}
+            <input type="file" accept=".csv" style={{display:'none'}} onChange={handleCSV}/>
+          </label>
+        </div>
+      </div>
+    </div>
+    {transactions.length>0&&<>
+      <div className="stat-grid">
+        <div className="stat"><div className="label">Total Transactions</div><div className="value" style={{color:'#2563eb'}}>{transactions.length}</div></div>
+        <div className="stat"><div className="label">Credits (Money In)</div><div className="value" style={{color:'#16a34a',fontSize:15}}>{aed(totalCredit)}</div></div>
+        <div className="stat"><div className="label">Debits (Money Out)</div><div className="value" style={{color:'#dc2626',fontSize:15}}>{aed(totalDebit)}</div></div>
+        <div className="stat"><div className="label">Net Movement</div><div className="value" style={{color:totalCredit>totalDebit?'#16a34a':'#dc2626',fontSize:15}}>{aed(totalCredit-totalDebit)}</div></div>
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th>Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Reconciled</th></tr></thead>
+        <tbody>{transactions.map(t=>(
+          <tr key={t.id}>
+            <td style={{fontSize:12}}>{t.date}</td>
+            <td style={{fontSize:13}}>{t.description}</td>
+            <td><span className={`badge badge-${t.amount>=0?'green':'red'}`}>{t.amount>=0?'Credit':'Debit'}</span></td>
+            <td style={{fontWeight:600,color:t.amount>=0?'#16a34a':'#dc2626'}}>{aed(Math.abs(t.amount))}</td>
+            <td><input type="checkbox" checked={!!matched[t.id]} onChange={e=>setMatched({...matched,[t.id]:e.target.checked})}/></td>
+          </tr>
+        ))}</tbody>
+      </table></div></div>
+      <div className="card" style={{marginTop:14}}>
+        <div style={{fontSize:13}}>Reconciled: <strong style={{color:'#16a34a'}}>{Object.values(matched).filter(Boolean).length} / {transactions.length}</strong> transactions</div>
+      </div>
+    </>}
+  </div>);
+}
+
+// ── Sales Pipeline Forecast ────────────────────────────────────────────────────
+function SalesForecast(){
+  const [leads,setLeads]=useState([]);
+  const [period,setPeriod]=useState('monthly');
+  useEffect(()=>{api('GET','/crm/leads').then(setLeads).catch(()=>{});},[]);
+  const STAGES=[
+    {key:'new',label:'New',          probability:0.10,color:'#94a3b8'},
+    {key:'contacted',label:'Contacted',probability:0.25,color:'#2563eb'},
+    {key:'qualified',label:'Qualified',probability:0.50,color:'#7c3aed'},
+    {key:'proposal',label:'Proposal',  probability:0.75,color:'#d97706'},
+    {key:'won',label:'Won',           probability:1.00,color:'#16a34a'},
+  ];
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  const stats=STAGES.map(s=>{
+    const stageLeads=leads.filter(l=>l.status===s.key);
+    const value=stageLeads.reduce((sum,l)=>sum+(l.estimatedValue||0),0);
+    return{...s,count:stageLeads.length,value,weighted:value*s.probability};
+  });
+
+  const totalForecast=stats.reduce((s,r)=>s+r.weighted,0);
+  const totalPipeline=stats.filter(s=>!['won','lost'].includes(s.key)).reduce((s,r)=>s+r.value,0);
+  const wonRevenue=stats.find(s=>s.key==='won')?.value||0;
+
+  return(<div>
+    <div className="stat-grid">
+      <div className="stat"><div className="label">Pipeline Value</div><div className="value" style={{color:'#7c3aed',fontSize:16}}>{aed(totalPipeline)}</div></div>
+      <div className="stat"><div className="label">Weighted Forecast</div><div className="value" style={{color:'#0f766e',fontSize:16}}>{aed(totalForecast)}</div></div>
+      <div className="stat"><div className="label">Closed Won</div><div className="value" style={{color:'#16a34a',fontSize:16}}>{aed(wonRevenue)}</div></div>
+      <div className="stat"><div className="label">Win Rate</div><div className="value" style={{color:'#2563eb'}}>{leads.length?((leads.filter(l=>l.status==='won').length/leads.length)*100).toFixed(0):0}%</div></div>
+    </div>
+    <div className="card">
+      <h3>Pipeline by Stage (Weighted Forecast)</h3>
+      {stats.map(s=>(
+        <div key={s.key} style={{marginBottom:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:5}}>
+            <div><span style={{display:'inline-block',width:10,height:10,background:s.color,borderRadius:'50%',marginRight:6}}/><strong>{s.label}</strong> <span style={{color:'#94a3b8',fontSize:12}}>({s.count} leads, {(s.probability*100)}% probability)</span></div>
+            <div style={{display:'flex',gap:14,fontSize:13}}>
+              <span style={{color:'#64748b'}}>{aed(s.value)}</span>
+              <span style={{fontWeight:700,color:s.color,minWidth:100,textAlign:'right'}}>{aed(s.weighted)}</span>
+            </div>
+          </div>
+          <div style={{height:8,background:'#f1f5f9',borderRadius:4}}>
+            <div style={{width:`${Math.min((s.weighted/totalForecast*100)||0,100)}%`,height:'100%',background:s.color,borderRadius:4,transition:'.3s'}}/>
+          </div>
+        </div>
+      ))}
+    </div>
+    <div className="alert alert-blue">💡 Weighted forecast multiplies each lead value by stage probability. This gives realistic revenue expectations based on where leads are in your pipeline.</div>
+  </div>);
+}
+
+// ── Aging Reports (Receivables & Payables) ─────────────────────────────────────
+function AgingReports(){
+  const [type,setType]=useState('receivables');
+  const [data,setData]=useState([]);
+  useEffect(()=>{
+    api('GET',type==='receivables'?'/invoices':'/bills').then(setData).catch(()=>{});
+  },[type]);
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const today=new Date();today.setHours(0,0,0,0);
+  function getBucket(dueDate){
+    if(!dueDate)return'current';
+    const due=new Date(dueDate);
+    const diff=Math.ceil((today-due)/86400000);
+    if(diff<=0)return'current';
+    if(diff<=30)return'1_30';
+    if(diff<=60)return'31_60';
+    if(diff<=90)return'61_90';
+    return'over_90';
+  }
+
+  const open=data.filter(r=>(r.total||0)-(r.paid||0)>0);
+  const grouped={current:[],'1_30':[],'31_60':[],'61_90':[],'over_90':[]};
+  open.forEach(r=>grouped[getBucket(r.dueDate)].push(r));
+
+  const totals={
+    current:grouped.current.reduce((s,r)=>s+(r.total-r.paid),0),
+    '1_30':grouped['1_30'].reduce((s,r)=>s+(r.total-r.paid),0),
+    '31_60':grouped['31_60'].reduce((s,r)=>s+(r.total-r.paid),0),
+    '61_90':grouped['61_90'].reduce((s,r)=>s+(r.total-r.paid),0),
+    over_90:grouped.over_90.reduce((s,r)=>s+(r.total-r.paid),0),
+  };
+  const grandTotal=Object.values(totals).reduce((s,n)=>s+n,0);
+
+  return(<div>
+    <div className="toolbar">
+      <button className={`btn btn-sm ${type==='receivables'?'btn-primary':'btn-ghost'}`} onClick={()=>setType('receivables')}>Receivables (Customer Invoices)</button>
+      <button className={`btn btn-sm ${type==='payables'?'btn-primary':'btn-ghost'}`} onClick={()=>setType('payables')}>Payables (Supplier Bills)</button>
+    </div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
+      {[
+        {l:'Current',     v:totals.current,   c:'#16a34a'},
+        {l:'1-30 days',   v:totals['1_30'],   c:'#0369a1'},
+        {l:'31-60 days',  v:totals['31_60'],  c:'#d97706'},
+        {l:'61-90 days',  v:totals['61_90'],  c:'#dc2626'},
+        {l:'Over 90 days',v:totals.over_90,   c:'#991b1b'},
+      ].map(s=><div className="stat" key={s.l}>
+        <div className="label">{s.l}</div>
+        <div className="value" style={{color:s.c,fontSize:14}}>{aed(s.v)}</div>
+      </div>)}
+    </div>
+    <div className="card" style={{padding:'16px 20px',background:'#f0fdf4'}}>
+      <div style={{fontSize:13,color:'#16a34a',fontWeight:600}}>Total Outstanding: <span style={{fontSize:18}}>{aed(grandTotal)}</span></div>
+      <div style={{fontSize:12,color:'#64748b',marginTop:4}}>{open.length} open {type==='receivables'?'invoices':'bills'}</div>
+    </div>
+    {Object.entries(grouped).map(([bucket,items])=>(
+      items.length>0&&<div key={bucket} className="card" style={{padding:0,marginTop:14}}>
+        <div style={{padding:'10px 16px',background:'#f8fafc',fontWeight:700,fontSize:13,borderBottom:'1px solid #e2e8f0',display:'flex',justifyContent:'space-between'}}>
+          <span>{bucket==='current'?'Current (Not yet due)':bucket==='over_90'?'Over 90 days':bucket.replace('_','-')+' days'}</span>
+          <span style={{color:'#dc2626'}}>{aed(totals[bucket])}</span>
+        </div>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Number</th><th>{type==='receivables'?'Customer':'Supplier'}</th><th>Date</th><th>Due Date</th><th>Total</th><th>Outstanding</th></tr></thead>
+          <tbody>{items.map(r=><tr key={r.id}>
+            <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.number}</td>
+            <td>{r.customerName||r.supplierName||'—'}</td>
+            <td style={{fontSize:12}}>{r.date?new Date(r.date).toLocaleDateString('en-AE'):'—'}</td>
+            <td style={{fontSize:12}}>{r.dueDate?new Date(r.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+            <td>{aed(r.total)}</td>
+            <td style={{fontWeight:600,color:'#dc2626'}}>{aed(r.total-r.paid)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </div>
+    ))}
+  </div>);
+}
+
+// ── Activity Feed (Recent activity across all modules) ─────────────────────────
+function ActivityFeed(){
+  const [items,setItems]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    Promise.all([
+      api('GET','/invoices').catch(()=>[]),
+      api('GET','/customers').catch(()=>[]),
+      api('GET','/expenses').catch(()=>[]),
+      api('GET','/employees').catch(()=>[]),
+      api('GET','/payments').catch(()=>[]),
+    ]).then(([invs,custs,exps,emps,pays])=>{
+      const all=[];
+      invs.slice(0,15).forEach(i=>all.push({date:i.createdAt||i.date,type:'invoice',title:`Invoice ${i.number}`,subtitle:i.customerName,color:'#0f766e',icon:'🧾',amount:i.total}));
+      custs.slice(0,15).forEach(c=>all.push({date:c.createdAt,type:'customer',title:`New Customer: ${c.name}`,subtitle:c.city,color:'#2563eb',icon:'👥'}));
+      exps.slice(0,15).forEach(e=>all.push({date:e.createdAt||e.date,type:'expense',title:`Expense: ${e.description}`,subtitle:e.category,color:'#dc2626',icon:'💸',amount:e.amount}));
+      emps.slice(0,10).forEach(e=>all.push({date:e.createdAt,type:'employee',title:`New Employee: ${e.name}`,subtitle:e.designation,color:'#7c3aed',icon:'👤'}));
+      pays.slice(0,15).forEach(p=>all.push({date:p.createdAt||p.date,type:'payment',title:`Payment received`,subtitle:p.method,color:'#16a34a',icon:'💰',amount:p.amount}));
+      all.sort((a,b)=>new Date(b.date)-new Date(a.date));
+      setItems(all.slice(0,30));
+      setLoading(false);
+    });
+  },[]);
+  const aed=n=>n?`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`:'';
+  return(<div>
+    {loading&&<div className="empty"><Spinner/> Loading activity...</div>}
+    {!loading&&items.length===0&&<div className="empty">No recent activity</div>}
+    {items.map((it,i)=>(
+      <div key={i} className="card" style={{padding:'14px 18px',marginBottom:8,display:'flex',gap:14,alignItems:'center'}}>
+        <div style={{width:40,height:40,borderRadius:10,background:it.color+'15',display:'flex',alignItems:'center',justifyContent:'center',fontSize:20,flexShrink:0}}>{it.icon}</div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontWeight:600,fontSize:13,color:'#1e293b'}}>{it.title}</div>
+          <div style={{fontSize:11,color:'#94a3b8',marginTop:2}}>{it.subtitle} • {it.date?new Date(it.date).toLocaleDateString('en-AE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''}</div>
+        </div>
+        {it.amount&&<div style={{fontWeight:700,color:it.color,fontSize:13}}>{aed(it.amount)}</div>}
+      </div>
+    ))}
+  </div>);
+}
+
+// ── Bulk Actions on Invoices ───────────────────────────────────────────────────
+function BulkInvoiceActions(){
+  const [invoices,setInvoices]=useState([]);
+  const [selected,setSelected]=useState({});
+  const [loading,setLoading]=useState(false);
+
+  useEffect(()=>{api('GET','/invoices').then(setInvoices).catch(()=>{});},[]);
+
+  async function bulkUpdate(status){
+    const ids=Object.keys(selected).filter(id=>selected[id]);
+    if(!ids.length){alert('Select at least one invoice');return;}
+    setLoading(true);
+    try{
+      for(const id of ids)await api('PATCH',`/invoices/${id}`,{status});
+      alert(`Updated ${ids.length} invoices to ${status}`);
+      api('GET','/invoices').then(setInvoices);
+      setSelected({});
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+
+  async function bulkSendEmail(){
+    const ids=Object.keys(selected).filter(id=>selected[id]);
+    if(!ids.length)return;
+    setLoading(true);
+    let success=0,fail=0;
+    for(const id of ids){
+      try{await api('POST',`/email/invoice/${id}`,{});success++;}
+      catch{fail++;}
+    }
+    alert(`Sent: ${success}, Failed: ${fail}`);
+    setLoading(false);
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const selectedCount=Object.values(selected).filter(Boolean).length;
+
+  return(<div>
+    <div className="toolbar">
+      <span style={{fontWeight:600}}>{selectedCount} selected</span>
+      <button className="btn btn-sm btn-primary" onClick={()=>bulkUpdate('sent')} disabled={!selectedCount||loading}>Mark as Sent</button>
+      <button className="btn btn-sm btn-primary" onClick={()=>bulkUpdate('paid')} disabled={!selectedCount||loading}>Mark as Paid</button>
+      <button className="btn btn-sm btn-blue" onClick={bulkSendEmail} disabled={!selectedCount||loading}>📧 Email All</button>
+      <button className="btn btn-sm btn-danger" onClick={()=>bulkUpdate('cancelled')} disabled={!selectedCount||loading}>Cancel Selected</button>
+      <button className="btn btn-sm btn-ghost" onClick={()=>setSelected(Object.fromEntries(invoices.map(i=>[i.id,true])))}>Select All</button>
+      <button className="btn btn-sm btn-ghost" onClick={()=>setSelected({})}>Clear</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th><input type="checkbox" onChange={e=>setSelected(e.target.checked?Object.fromEntries(invoices.map(i=>[i.id,true])):{})}/></th><th>Number</th><th>Customer</th><th>Date</th><th>Due</th><th>Total</th><th>Status</th></tr></thead>
+      <tbody>{invoices.map(i=>(
+        <tr key={i.id}>
+          <td><input type="checkbox" checked={!!selected[i.id]} onChange={e=>setSelected({...selected,[i.id]:e.target.checked})}/></td>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{i.number}</td>
+          <td>{i.customerName}</td>
+          <td style={{fontSize:12}}>{i.date?new Date(i.date).toLocaleDateString('en-AE'):''}</td>
+          <td style={{fontSize:12}}>{i.dueDate?new Date(i.dueDate).toLocaleDateString('en-AE'):''}</td>
+          <td>{aed(i.total)}</td>
+          <td><span className={`badge badge-${i.status==='paid'?'green':i.status==='cancelled'?'red':i.status==='sent'?'blue':'gray'}`}>{i.status}</span></td>
+        </tr>
+      ))}</tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Tax / VAT Detailed Report ──────────────────────────────────────────────────
+function TaxReport(){
+  const [period,setPeriod]=useState({from:new Date(new Date().getFullYear(),new Date().getMonth()-2,1).toISOString().split('T')[0],to:new Date().toISOString().split('T')[0]});
+  const [data,setData]=useState({sales:0,purchases:0,salesVat:0,purchaseVat:0,netVat:0,salesByRate:{},details:[]});
+  const [loading,setLoading]=useState(false);
+
+  async function generate(){
+    setLoading(true);
+    try{
+      const [invs,bills]=await Promise.all([
+        api('GET','/invoices'),
+        api('GET','/bills').catch(()=>[]),
+      ]);
+      const filtered=arr=>arr.filter(r=>{
+        const d=r.date?new Date(r.date):null;
+        if(!d)return false;
+        return d>=new Date(period.from)&&d<=new Date(period.to)&&r.status!=='cancelled';
+      });
+      const fSales=filtered(invs);
+      const fPurchases=filtered(bills);
+      const sales=fSales.reduce((s,i)=>s+(i.subtotal||0),0);
+      const salesVat=fSales.reduce((s,i)=>s+(i.vatAmount||0),0);
+      const purchases=fPurchases.reduce((s,b)=>s+(b.subtotal||0),0);
+      const purchaseVat=fPurchases.reduce((s,b)=>s+(b.vatAmount||0),0);
+      setData({sales,purchases,salesVat,purchaseVat,netVat:salesVat-purchaseVat,fSales,fPurchases});
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+
+  useEffect(()=>{generate();},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+
+  return(<div>
+    <div className="toolbar">
+      <div className="form-group" style={{flex:'0 0 auto'}}><label>From</label><input type="date" value={period.from} onChange={e=>setPeriod({...period,from:e.target.value})}/></div>
+      <div className="form-group" style={{flex:'0 0 auto'}}><label>To</label><input type="date" value={period.to} onChange={e=>setPeriod({...period,to:e.target.value})}/></div>
+      <button className="btn btn-primary" onClick={generate} disabled={loading}>{loading?<><Spinner/></>:'Generate Report'}</button>
+      <button className="btn btn-ghost btn-sm" onClick={()=>window.print()}>🖨 Print</button>
+    </div>
+    <div className="stat-grid">
+      <div className="stat"><div className="label">Total Sales (Net)</div><div className="value" style={{color:'#16a34a',fontSize:15}}>{aed(data.sales)}</div></div>
+      <div className="stat"><div className="label">Output VAT (Sales)</div><div className="value" style={{color:'#0f766e',fontSize:15}}>{aed(data.salesVat)}</div></div>
+      <div className="stat"><div className="label">Total Purchases (Net)</div><div className="value" style={{color:'#dc2626',fontSize:15}}>{aed(data.purchases)}</div></div>
+      <div className="stat"><div className="label">Input VAT (Purchases)</div><div className="value" style={{color:'#7c3aed',fontSize:15}}>{aed(data.purchaseVat)}</div></div>
+    </div>
+    <div className="card" style={{background:data.netVat>=0?'#fef2f2':'#f0fdf4',border:`2px solid ${data.netVat>=0?'#dc2626':'#16a34a'}`}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <div>
+          <div style={{fontSize:12,color:'#64748b',textTransform:'uppercase',fontWeight:700}}>{data.netVat>=0?'VAT PAYABLE TO FTA':'VAT REFUNDABLE'}</div>
+          <div style={{fontSize:11,color:'#64748b',marginTop:4}}>For period: {period.from} to {period.to}</div>
+        </div>
+        <div style={{fontSize:28,fontWeight:800,color:data.netVat>=0?'#dc2626':'#16a34a'}}>{aed(Math.abs(data.netVat))}</div>
+      </div>
+    </div>
+    <div className="alert alert-blue">📋 Calculation: Output VAT (Sales) - Input VAT (Purchases) = Net VAT to remit to FTA. Submit this to your VAT return on the FTA portal.</div>
+  </div>);
+}
+
 const NAV=[
   {section:'Main'},
-  {id:'dashboard',     label:'Dashboard',           icon:'📊',C:Dashboard},
-  {id:'ai-chat',       label:'AI Assistant',         icon:'✦', C:()=><div className="card"><AIChat/></div>},
-  {id:'workflows',     label:'Automation',           icon:'⚡',C:WorkflowAutomation},
+  {id:'dashboard',      label:'Dashboard',           icon:'📊',C:Dashboard},
+  {id:'calendar',       label:'Calendar',            icon:'📅',C:CalendarView},
+  {id:'activity',       label:'Activity Feed',       icon:'⚡',C:ActivityFeed},
+  {id:'ai-chat',        label:'AI Assistant',        icon:'AI', C:()=><div className="card"><AIChat/></div>},
+  {id:'workflows',      label:'Automation',          icon:'AUTO',C:WorkflowAutomation},
   {section:'CRM & Sales'},
-  {id:'crm',           label:'CRM / Leads',          icon:'🎯',C:CRM},
-  {id:'customers',     label:'Customers',            icon:'👥',C:Customers},
-  {id:'quotations',    label:'Quotations',           icon:'📃',C:Quotations},
-  {id:'invoices',      label:'Invoices',             icon:'🧾',C:Invoices},
-  {id:'crm-advanced',  label:'Campaigns & Support',  icon:'📢',C:CRMAdvanced},
-  {id:'crm-lifecycle', label:'CLV & Loyalty',        icon:'💎',C:CRMLifecycle},
+  {id:'crm',            label:'CRM / Leads',         icon:'🎯',C:CRM},
+  {id:'crm-kanban',     label:'Pipeline (Kanban)',   icon:'📋',C:CRMKanban},
+  {id:'sales-forecast', label:'Sales Forecast',      icon:'📈',C:SalesForecast},
+  {id:'customers',      label:'Customers',           icon:'👥',C:Customers},
+  {id:'quotations',     label:'Quotations',          icon:'📃',C:Quotations},
+  {id:'invoices',       label:'Invoices',            icon:'🧾',C:Invoices},
+  {id:'bulk-invoices',  label:'Bulk Invoice Actions',icon:'📦',C:BulkInvoiceActions},
+  {id:'recurring-inv',  label:'Recurring Invoices',  icon:'🔁',C:RecurringInvoices},
+  {id:'contracts',      label:'Contracts',           icon:'📜',C:Contracts},
+  {id:'crm-advanced',   label:'Campaigns & Support', icon:'📢',C:CRMAdvanced},
+  {id:'crm-lifecycle',  label:'CLV & Loyalty',       icon:'💎',C:CRMLifecycle},
   {section:'Purchasing'},
-  {id:'suppliers',     label:'Suppliers',            icon:'🏭',C:Suppliers},
-  {id:'finance-adv',   label:'Finance Advanced',     icon:'💱',C:FinanceAdvanced},
-  {id:'invoice-ocr',   label:'Invoice OCR (AI)',     icon:'🔍',C:InvoiceOCR},
+  {id:'suppliers',      label:'Suppliers',           icon:'🏭',C:Suppliers},
+  {id:'auto-po',        label:'Auto Purchase Order', icon:'🛒',C:AutoPurchaseOrder},
+  {id:'finance-adv',    label:'Finance Advanced',    icon:'💱',C:FinanceAdvanced},
+  {id:'invoice-ocr',    label:'Invoice OCR (AI)',    icon:'🔍',C:InvoiceOCR},
+  {id:'recurring',      label:'Recurring Expenses',  icon:'🔁',C:RecurringExpenses},
   {section:'Inventory'},
-  {id:'products',      label:'Products',             icon:'📦',C:Products},
-  {id:'inventory',     label:'Inventory Mgmt',       icon:'🔄',C:InventoryModule},
-  {id:'inv-advanced',  label:'Advanced Inventory',   icon:'🔬',C:InventoryAdvanced},
-  {id:'warehouse',     label:'Warehouse',            icon:'🏗️',C:WarehouseModule},
+  {id:'products',       label:'Products',            icon:'📦',C:Products},
+  {id:'inventory',      label:'Inventory Mgmt',      icon:'🔄',C:InventoryModule},
+  {id:'inv-advanced',   label:'Advanced Inventory',  icon:'🔬',C:InventoryAdvanced},
+  {id:'cycle-count',    label:'Cycle Count',         icon:'📋',C:CycleCount},
+  {id:'warehouse',      label:'Warehouse',           icon:'WH',C:WarehouseModule},
   {section:'Finance'},
-  {id:'accounts',      label:'Accounts',             icon:'📒',C:Accounts},
-  {id:'expenses',      label:'Expenses',             icon:'💸',C:Expenses},
-  {id:'pdc',           label:'PDC Cheques',          icon:'🏦',C:PDC},
-  {id:'petty-cash',    label:'Petty Cash',           icon:'💰',C:PettyCash},
-  {id:'vat',           label:'VAT Returns',          icon:'📑',C:VAT},
+  {id:'accounts',       label:'Accounts',            icon:'📒',C:Accounts},
+  {id:'expenses',       label:'Expenses',            icon:'💸',C:Expenses},
+  {id:'pdc',            label:'PDC Cheques',         icon:'🏦',C:PDC},
+  {id:'petty-cash',     label:'Petty Cash',          icon:'💰',C:PettyCash},
+  {id:'vat',            label:'VAT Returns',         icon:'📑',C:VAT},
+  {id:'tax-report',     label:'Tax Report (Detail)', icon:'📊',C:TaxReport},
+  {id:'aging',          label:'Aging Analysis',      icon:'⏰',C:AgingReports},
+  {id:'bank-recon',     label:'Bank Reconciliation', icon:'🏛',C:BankReconciliation},
   {section:'HR'},
-  {id:'employees',     label:'Employees',            icon:'👤',C:Employees},
-  {id:'hr',            label:'HR Management',        icon:'🧑‍💼',C:HRModule},
-  {id:'salary',        label:'Salary / WPS',         icon:'💳',C:Salary},
-  {id:'performance',   label:'Performance',          icon:'🏆',C:PerformanceModule},
-  {id:'feedback-360',  label:'360° Feedback',        icon:'🔄',C:Feedback360},
-  {id:'hr-lifecycle',  label:'Recruitment & OKRs',   icon:'🚀',C:HRLifecycle},
-  {id:'org-chart',     label:'Org Chart',            icon:'🌳',C:OrgChart},
+  {id:'employees',      label:'Employees',           icon:'👤',C:Employees},
+  {id:'hr',             label:'HR Management',       icon:'HR',C:HRModule},
+  {id:'salary',         label:'Salary / WPS',        icon:'💳',C:Salary},
+  {id:'wps-export',     label:'WPS SIF Export',      icon:'🏛',C:WPSExport},
+  {id:'performance',    label:'Performance',         icon:'🏆',C:PerformanceModule},
+  {id:'feedback-360',   label:'360 Feedback',        icon:'🔄',C:Feedback360},
+  {id:'hr-lifecycle',   label:'Recruitment & OKRs',  icon:'🚀',C:HRLifecycle},
+  {id:'org-chart',      label:'Org Chart',           icon:'🌳',C:OrgChart},
   {section:'Reports'},
-  {id:'reports',       label:'Reports',              icon:'📈',C:Reports},
-  {id:'report-builder',label:'Report Builder',       icon:'🛠️',C:ReportBuilder},
-  {id:'export',        label:'Data Export',          icon:'📤',C:DataExport},
-  {id:'import',        label:'Data Import',          icon:'📥',C:DataImport},
-  {id:'audit',         label:'Audit Log',            icon:'🔍',C:AuditLog},
+  {id:'reports',        label:'Reports',             icon:'📈',C:Reports},
+  {id:'profit-customer',label:'Profit by Customer',  icon:'💹',C:ProfitByCustomer},
+  {id:'report-builder', label:'Report Builder',      icon:'RB',C:ReportBuilder},
+  {id:'export',         label:'Data Export',         icon:'📤',C:DataExport},
+  {id:'import',         label:'Data Import',         icon:'📥',C:DataImport},
+  {id:'audit',          label:'Audit Log',           icon:'🔍',C:AuditLog},
   {section:'System'},
-  {id:'settings',      label:'Settings',             icon:'⚙', C:CompanySettings},
+  {id:'users',          label:'User Management',     icon:'👥',C:UserManagement},
+  {id:'change-password',label:'Change Password',     icon:'🔑',C:ChangePassword},
+  {id:'settings',       label:'Settings',            icon:'SYS',C:CompanySettings},
 ];
-
 export default function App(){
+    const params=new URLSearchParams(window.location.search);
+    const imp=params.get('impersonate');
+    const co=params.get('company');
+    if(imp){
+      // Decode token to get user info
+      try {
+        const payload=JSON.parse(atob(imp.split('.')[1]));
+        localStorage.setItem('erp_token',imp);
+        localStorage.setItem('erp_modules',JSON.stringify(['*']));
+        if(payload.companyName&&payload.companySlug){
+          localStorage.setItem('erp_company',JSON.stringify({name:payload.companyName,slug:payload.companySlug,plan:'enterprise'}));
+        }
+        window.history.replaceState({},'','/');
+        window.location.reload();
+      } catch(e){
+        localStorage.setItem('erp_token',imp);
+        window.history.replaceState({},'','/');
+        window.location.reload();
+      }
+    }
+  },[]);
+  const [sidebarOpen,setSidebarOpen]=useState(false);
+  // Validate stored token on startup
+  useEffect(()=>{
+    const token=localStorage.getItem('erp_token');
+    if(token){
+      try{
+        const payload=JSON.parse(atob(token.split('.')[1]));
+        if(payload.exp&&payload.exp*1000<Date.now()){
+          // Token expired - clear everything
+          localStorage.removeItem('erp_token');
+          localStorage.removeItem('erp_company');
+          localStorage.removeItem('erp_modules');
+          window.location.reload();
+        }
+      }catch(e){
+        localStorage.removeItem('erp_token');
+        localStorage.removeItem('erp_company');
+        localStorage.removeItem('erp_modules');
+      }
+    }
+  },[]);
+
   const [user,setUser]=useState(()=>{
     const t=localStorage.getItem('erp_token');
     if(!t) return null;
@@ -5429,10 +7097,12 @@ export default function App(){
         </div>
         <div className="main">
           <div className="topbar">
+            <button onClick={()=>setSidebarOpen(o=>!o)} style={{background:'none',border:'none',cursor:'pointer',fontSize:20,padding:'4px 8px',display:'none'}} className="mobile-menu-btn">☰</button>
             <h1>{pageTitle}</h1>
             <NLQBar/>
             <div style={{fontSize:12,color:'#64748b'}}>{new Date().toLocaleDateString('en-AE',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</div>
             <NotificationBell/>
+            <DarkModeToggle/>
             <LangToggle/>
           </div>
           <LicenseBar/>

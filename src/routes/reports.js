@@ -248,3 +248,21 @@ async function ensureQuotationTable(db) {
 }
 
 module.exports = router;
+
+// Profit by customer
+router.get('/profit-by-customer', auth, async (req, res) => {
+  try {
+    const rows = await req.db.$queryRawUnsafe(`
+      SELECT c.id, c.name, c.city,
+        COUNT(i.id) as invoiceCount,
+        COALESCE(SUM(i.total),0) as revenue,
+        COALESCE(SUM(i.paid),0) as paid,
+        COALESCE(SUM(i.total-i.paid),0) as outstanding
+      FROM Customer c
+      LEFT JOIN Invoice i ON i.customerId=c.id AND i.status!='cancelled'
+      WHERE c.active=1
+      GROUP BY c.id ORDER BY revenue DESC
+    `);
+    res.json(rows);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});

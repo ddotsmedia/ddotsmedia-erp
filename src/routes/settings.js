@@ -1,105 +1,107 @@
 const router = require('express').Router();
 const auth = require('../middleware/auth');
-const bcrypt = require('bcryptjs');
-const { v4: uuid } = require('uuid');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
-async function ensureTables(db) {
-  await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS CompanySettings (
-    id TEXT PRIMARY KEY DEFAULT 'main', companyName TEXT, address TEXT, phone TEXT,
-    email TEXT, website TEXT, trn TEXT, currency TEXT DEFAULT 'AED',
-    vatRate REAL DEFAULT 5, invoicePrefix TEXT DEFAULT 'INV',
-    invoiceTerms TEXT, invoiceFooter TEXT, logoUrl TEXT,
-    financialYearStart TEXT DEFAULT '01-01',
-    updatedAt TEXT DEFAULT (datetime('now'))
-  )`);
-}
+// Logo upload storage
+const logoStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    const dir = path.join(process.cwd(), 'uploads', 'logos');
+    fs.mkdirSync(dir, { recursive: true });
+    cb(null, dir);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `logo_${Date.now()}${ext}`);
+  }
+});
+const logoUpload = multer({ storage: logoStorage, limits: { fileSize: 2 * 1024 * 1024 } });
 
-// ── Company Settings ──────────────────────────────────────────────────────────
-router.get('/', auth, async (req, res) => {
-  await ensureTables(req.db);
-  const rows = await req.db.$queryRawUnsafe(`SELECT * FROM CompanySettings WHERE id='main' LIMIT 1`);
-  res.json(rows[0] || {});
+// ── Get company settings ───────────────────────────────────────────────────────
+router.get('/company', auth, async (req, res) => {
+  try {
+    const [settings] = await req.db.$queryRawUnsafe(`SELECT * FROM CompanySettings WHERE id='main' LIMIT 1`);
+    res.json(settings || {});
+  } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/', auth, async (req, res) => {
+// ── Save company settings ──────────────────────────────────────────────────────
+router.post('/company', auth, async (req, res) => {
   try {
-    await ensureTables(req.db);
-    const existing = await req.db.$queryRawUnsafe(`SELECT id FROM CompanySettings WHERE id='main' LIMIT 1`);
     const { companyName, address, phone, email, website, trn, currency, vatRate,
-            invoicePrefix, invoiceTerms, invoiceFooter, financialYearStart } = req.body;
+            invoicePrefix, invoiceTerms, invoiceFooter, financialYearStart,
+            smtpHost, smtpPort, smtpUser, smtpPass, bankName, bankAccount, iban,
+            bankCode, invoiceNumberFormat } = req.body;
+    const existing = await req.db.$queryRawUnsafe(`SELECT id FROM CompanySettings WHERE id='main' LIMIT 1`);
     if (existing.length) {
-      await req.db.$executeRawUnsafe(
-        `UPDATE CompanySettings SET companyName=?,address=?,phone=?,email=?,website=?,trn=?,
-         currency=?,vatRate=?,invoicePrefix=?,invoiceTerms=?,invoiceFooter=?,
-         financialYearStart=?,updatedAt=datetime('now') WHERE id='main'`,
-        companyName||null, address||null, phone||null, email||null, website||null, trn||null,
-        currency||'AED', vatRate||5, invoicePrefix||'INV', invoiceTerms||null,
-        invoiceFooter||null, financialYearStart||'01-01'
+      await req.db.$executeRawUnsafe(`UPDATE CompanySettings SET
+        companyName=?,address=?,phone=?,email=?,website=?,trn=?,currency=?,vatRate=?,
+        invoicePrefix=?,invoiceTerms=?,invoiceFooter=?,financialYearStart=?,
+        smtpHost=?,smtpPort=?,smtpUser=?,smtpPass=?,
+        bankName=?,bankAccount=?,iban=?,bankCode=?,invoiceNumberFormat=?,
+        updatedAt=datetime('now') WHERE id='main'`,
+        companyName||null, address||null, phone||null, email||null, website||null,
+        trn||null, currency||'AED', vatRate||5,
+        invoicePrefix||'INV', invoiceTerms||null, invoiceFooter||null, financialYearStart||'01-01',
+        smtpHost||null, smtpPort||null, smtpUser||null, smtpPass||null,
+        bankName||null, bankAccount||null, iban||null, bankCode||null, invoiceNumberFormat||null
       );
     } else {
-      await req.db.$executeRawUnsafe(
-        `INSERT INTO CompanySettings (id,companyName,address,phone,email,website,trn,currency,vatRate,invoicePrefix,invoiceTerms,invoiceFooter,financialYearStart)
-         VALUES ('main',?,?,?,?,?,?,?,?,?,?,?,?)`,
-        companyName||null, address||null, phone||null, email||null, website||null, trn||null,
-        currency||'AED', vatRate||5, invoicePrefix||'INV', invoiceTerms||null,
-        invoiceFooter||null, financialYearStart||'01-01'
+      await req.db.$executeRawUnsafe(`INSERT INTO CompanySettings (id,companyName,address,phone,email,website,trn,currency,vatRate,invoicePrefix,invoiceTerms,invoiceFooter,financialYearStart,smtpHost,smtpPort,smtpUser,smtpPass,bankName,bankAccount,iban,bankCode) VALUES ('main',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        companyName||null, address||null, phone||null, email||null, website||null,
+        trn||null, currency||'AED', vatRate||5,
+        invoicePrefix||'INV', invoiceTerms||null, invoiceFooter||null, financialYearStart||'01-01',
+        smtpHost||null, smtpPort||null, smtpUser||null, smtpPass||null,
+        bankName||null, bankAccount||null, iban||null, bankCode||null
       );
     }
     res.json({ ok: true });
   } catch(e) { res.status(400).json({ error: e.message }); }
 });
 
-// ── User Management within company ────────────────────────────────────────────
-router.get('/users', auth, async (req, res) => {
-  const rows = await req.db.$queryRawUnsafe(
-    `SELECT id, name, email, role, active, createdAt FROM User ORDER BY name`
-  );
-  res.json(rows);
-});
-
-router.post('/users', auth, async (req, res) => {
+// ── Upload company logo ────────────────────────────────────────────────────────
+router.post('/logo', auth, logoUpload.single('logo'), async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
-    const hash = await bcrypt.hash(password, 10);
-    const id = uuid();
-    await req.db.$executeRawUnsafe(
-      `INSERT INTO User (id,name,email,password,role) VALUES (?,?,?,?,?)`,
-      id, name, email, hash, role||'staff'
-    );
-    res.json({ id, name, email, role });
-  } catch(e) { res.status(400).json({ error: e.message }); }
-});
-
-router.put('/users/:id', auth, async (req, res) => {
-  try {
-    const { name, email, role, active, password } = req.body;
-    if (password) {
-      const hash = await bcrypt.hash(password, 10);
-      await req.db.$executeRawUnsafe(
-        `UPDATE User SET name=?,email=?,role=?,active=?,password=?,updatedAt=datetime('now') WHERE id=?`,
-        name, email, role, active?1:0, hash, req.params.id
-      );
+    const logoUrl = `/uploads/logos/${req.file.filename}`;
+    const existing = await req.db.$queryRawUnsafe(`SELECT id FROM CompanySettings WHERE id='main' LIMIT 1`);
+    if (existing.length) {
+      await req.db.$executeRawUnsafe(`UPDATE CompanySettings SET logoUrl=? WHERE id='main'`, logoUrl);
     } else {
-      await req.db.$executeRawUnsafe(
-        `UPDATE User SET name=?,email=?,role=?,active=?,updatedAt=datetime('now') WHERE id=?`,
-        name, email, role, active?1:0, req.params.id
-      );
+      await req.db.$executeRawUnsafe(`INSERT INTO CompanySettings (id,logoUrl) VALUES ('main',?)`, logoUrl);
     }
-    res.json({ ok: true });
+    res.json({ ok: true, logoUrl });
   } catch(e) { res.status(400).json({ error: e.message }); }
 });
 
-// ── Change own password ───────────────────────────────────────────────────────
-router.post('/change-password', auth, async (req, res) => {
+// ── Test SMTP ──────────────────────────────────────────────────────────────────
+router.post('/test-email', auth, async (req, res) => {
   try {
-    const { currentPassword, newPassword } = req.body;
-    const [user] = await req.db.$queryRawUnsafe(`SELECT * FROM User WHERE id=?`, req.user.id);
-    const ok = await bcrypt.compare(currentPassword, user.password);
-    if (!ok) return res.status(400).json({ error: 'Current password incorrect' });
-    const hash = await bcrypt.hash(newPassword, 10);
-    await req.db.$executeRawUnsafe(`UPDATE User SET password=? WHERE id=?`, hash, req.user.id);
-    res.json({ ok: true });
-  } catch(e) { res.status(400).json({ error: e.message }); }
+    const { sendEmail } = require('./email');
+    const [settings] = await req.db.$queryRawUnsafe(`SELECT * FROM CompanySettings WHERE id='main' LIMIT 1`).catch(()=>[{}]);
+    const result = await sendEmail({
+      to: req.body.testEmail || req.user.email,
+      subject: 'DdotsMedia ERP — SMTP Test',
+      html: '<p>SMTP is configured correctly! Your DdotsMedia ERP can now send emails.</p>',
+      settings: settings || {}
+    });
+    res.json(result);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Backup database ────────────────────────────────────────────────────────────
+router.get('/backup', auth, async (req, res) => {
+  try {
+    const dbDir = process.env.DB_DIR || path.join(process.cwd(), 'databases');
+    const dbFiles = fs.readdirSync(dbDir).filter(f => f.endsWith('.db'));
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="erp-backup-${new Date().toISOString().split('T')[0]}.json"`);
+    const backup = {};
+    for (const file of dbFiles) {
+      backup[file] = `${dbDir}/${file}`;
+    }
+    res.json({ message: 'To backup, copy the databases folder from the server', files: dbFiles, path: dbDir });
+  } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
 module.exports = router;

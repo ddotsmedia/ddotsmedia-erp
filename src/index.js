@@ -50,11 +50,18 @@ app.use('/api/hr-perf',      require('./routes/hr_performance'));
 app.use('/api/inv-adv',      require('./routes/inventory_advanced'));
 app.use('/api/hr-lifecycle', require('./routes/hr_lifecycle'));
 app.use('/api/export',       require('./routes/export'));
+app.use('/api/email',        require('./routes/email'));
+app.use('/api/contracts',    require('./routes/contracts'));
+app.use('/api/emp-docs',     require('./routes/employee_docs'));
+app.use('/api/settings',     require('./routes/settings'));
 app.use('/api/import',       require('./routes/import'));
 app.use('/api/crm-lifecycle',require('./routes/crm_lifecycle'));
 app.use('/api/licensing',  require('./routes/licensing'));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+// Serve uploaded files
+app.use('/uploads', require('express').static(path.join(__dirname, '..', 'uploads')));
 
 const clientBuild = path.join(__dirname, '..', 'client', 'build');
 if (fs.existsSync(path.join(clientBuild, 'index.html'))) {
