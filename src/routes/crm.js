@@ -147,3 +147,114 @@ router.get('/summary', auth, async (req, res) => {
 });
 
 module.exports = router;
+
+// ── Lead Notes ────────────────────────────────────────────────────────────────
+router.get('/leads/:id/notes', auth, async (req, res) => {
+  await ensureTables(req.db);
+  const notes = await req.db.$queryRawUnsafe(`SELECT * FROM Note WHERE relatedTo='lead' AND relatedId=? ORDER BY createdAt DESC`, req.params.id);
+  res.json(notes);
+});
+
+router.post('/leads/:id/notes', auth, async (req, res) => {
+  try {
+    await ensureTables(req.db);
+    const id = uuid();
+    await req.db.$executeRawUnsafe(`INSERT INTO Note (id,relatedTo,relatedId,content,createdBy) VALUES (?,?,?,?,?)`,
+      id, 'lead', req.params.id, req.body.content, req.body.createdBy||null);
+    res.json({ id });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Lead Full Update ──────────────────────────────────────────────────────────
+router.put('/leads/:id', auth, async (req, res) => {
+  try {
+    const { name, company, email, phone, source, status, estimatedValue, notes, followUpDate, assignedTo, priority, tags } = req.body;
+    await req.db.$executeRawUnsafe(
+      `UPDATE Lead SET name=?,company=?,email=?,phone=?,source=?,status=?,estimatedValue=?,notes=?,followUpDate=?,assignedTo=?,updatedAt=datetime('now') WHERE id=?`,
+      name, company||null, email||null, phone||null, source||'manual', status||'new',
+      estimatedValue||0, notes||null, followUpDate||null, assignedTo||null, req.params.id
+    );
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Delete Lead ────────────────────────────────────────────────────────────────
+router.delete('/leads/:id', auth, async (req, res) => {
+  try {
+    await req.db.$executeRawUnsafe(`DELETE FROM Lead WHERE id=?`, req.params.id);
+    await req.db.$executeRawUnsafe(`DELETE FROM Note WHERE relatedTo='lead' AND relatedId=?`, req.params.id);
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Bulk Lead Update ──────────────────────────────────────────────────────────
+router.post('/leads/bulk', auth, async (req, res) => {
+  try {
+    const { ids, status, assignedTo } = req.body;
+    for (const id of ids) {
+      if (status) await req.db.$executeRawUnsafe(`UPDATE Lead SET status=?,updatedAt=datetime('now') WHERE id=?`, status, id);
+      if (assignedTo) await req.db.$executeRawUnsafe(`UPDATE Lead SET assignedTo=?,updatedAt=datetime('now') WHERE id=?`, assignedTo, id);
+    }
+    res.json({ ok: true, updated: ids.length });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Lead Stats by Source ───────────────────────────────────────────────────────
+router.get('/leads/stats/sources', auth, async (req, res) => {
+  await ensureTables(req.db);
+  const rows = await req.db.$queryRawUnsafe(`
+    SELECT source, COUNT(*) as count, 
+    SUM(estimatedValue) as totalValue,
+    SUM(CASE WHEN status='won' THEN 1 ELSE 0 END) as won
+    FROM Lead GROUP BY source ORDER BY count DESC`);
+  res.json(rows);
+});
+
+// ── Lead Timeline (all activity for a lead) ────────────────────────────────────
+router.get('/leads/:id/timeline', auth, async (req, res) => {
+  await ensureTables(req.db);
+  const notes = await req.db.$queryRawUnsafe(`SELECT id,'note' as type, content as subject, createdAt FROM Note WHERE relatedTo='lead' AND relatedId=?`, req.params.id);
+  const activities = await req.db.$queryRawUnsafe(`SELECT id,type, subject, dueDate as date, done, createdAt FROM Activity WHERE relatedTo='lead' AND relatedId=?`, req.params.id);
+  const timeline = [...notes, ...activities].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+  res.json(timeline);
+});
+
+// ── Email Activity ─────────────────────────────────────────────────────────────
+router.post('/leads/:id/email', auth, async (req, res) => {
+  try {
+    const db = req.db;
+    const [lead] = await db.$queryRawUnsafe(`SELECT * FROM Lead WHERE id=?`, req.params.id);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const [settings] = await db.$queryRawUnsafe(`SELECT * FROM CompanySettings WHERE id='main' LIMIT 1`).catch(()=>[{}]);
+    const { sendEmail } = require('./email');
+    const result = await sendEmail({
+      to: lead.email,
+      subject: req.body.subject || `Message from ${settings?.companyName || 'DdotsMedia ERP'}`,
+      html: `<div style="font-family:Arial,sans-serif;padding:20px"><p>${(req.body.message||'').replace(/\n/g,'<br/>')}</p><br/><p>Best regards,<br/>${settings?.companyName||'DdotsMedia ERP'}</p></div>`,
+      settings: settings||{}
+    });
+    // Log activity
+    await db.$executeRawUnsafe(`INSERT INTO Activity (id,type,subject,description,relatedTo,relatedId,done) VALUES (?,?,?,?,?,?,1)`,
+      uuid(), 'email', req.body.subject||'Email sent', req.body.message, 'lead', req.params.id);
+    res.json(result);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Customer Interaction History ───────────────────────────────────────────────
+router.get('/customers/:id/interactions', auth, async (req, res) => {
+  await ensureTables(req.db);
+  const notes = await req.db.$queryRawUnsafe(`SELECT id,'note' as type,content as subject,createdAt FROM Note WHERE relatedTo='customer' AND relatedId=?`, req.params.id);
+  const activities = await req.db.$queryRawUnsafe(`SELECT id,type,subject,createdAt FROM Activity WHERE relatedTo='customer' AND relatedId=?`, req.params.id);
+  const all = [...notes,...activities].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+  res.json(all);
+});
+
+router.post('/customers/:id/notes', auth, async (req, res) => {
+  try {
+    const id = uuid();
+    await req.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS Note (id TEXT PRIMARY KEY, relatedTo TEXT NOT NULL, relatedId TEXT NOT NULL, content TEXT NOT NULL, createdBy TEXT, createdAt TEXT DEFAULT (datetime('now')))`);
+    await req.db.$executeRawUnsafe(`INSERT INTO Note (id,relatedTo,relatedId,content,createdBy) VALUES (?,?,?,?,?)`,
+      id, 'customer', req.params.id, req.body.content, req.body.createdBy||null);
+    res.json({ id });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});

@@ -886,49 +886,6 @@ function AIChat(){
   );
 }
 
-function Dashboard(){
-  const [data,setData]=useState(null);
-  const {result:ai,loading:aiL,run:runAI}=useAI('dashboard-insights');
-  const [tab,setTab]=useState('overview');
-  useEffect(()=>{api('GET','/dashboard/summary').then(setData).catch(console.error);},[]);
-  if(!data)return <div className="empty">Loading...</div>;
-  return(
-    <div>
-      <div className="tabs">
-        {[['overview','Overview'],['ai-chat','✦ AI Assistant']].map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
-      </div>
-      {tab==='overview'&&<>
-        <div className="stat-grid">
-          {[{l:'Total Revenue',v:aed(data.totalRevenue),c:'#14B8A6'},{l:'Outstanding',v:aed(data.outstanding),c:'#ef4444'},{l:'Customers',v:data.customers,c:'#F59E0B'},{l:'Employees',v:data.employees,c:'#22C55E'},{l:'Monthly Expenses',v:aed(data.monthlyExpenses),c:'#F97316'},{l:'Pending PDC',v:data.pendingPDC,c:'#8b5cf6'},{l:'Products',v:data.products,c:'#60a5fa'},{l:'Suppliers',v:data.suppliers,c:'#94a3b8'}].map((s,i)=>(
-            <div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{color:s.c,fontSize:17}}>{s.v}</div></div>
-          ))}
-        </div>
-        {data.expiringDocs>0&&<div className="alert alert-red">⚠ {data.expiringDocs} employee document(s) expiring within 30 days — check HR → Documents</div>}
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
-          <div className="card">
-            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16}}>
-              <h3 style={{margin:0}}>Recent Invoices</h3>
-              <button className="btn btn-ai btn-sm" onClick={()=>runAI({})} disabled={aiL}>✦ AI Insights {aiL&&<Spinner/>}</button>
-            </div>
-            <table><thead><tr><th>Invoice</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
-            <tbody>{(data.recentInvoices||[]).map(inv=>(
-              <tr key={inv.id}><td style={{color:'#14B8A6'}}>{inv.number}</td><td>{inv.customer?.name}</td><td>{aed(inv.total)}</td><td><StatusBadge status={inv.status}/></td></tr>
-            ))}</tbody></table>
-            <AIBox text={ai} loading={aiL}/>
-          </div>
-          <div className="card">
-            <h3>Quick Stats</h3>
-            {[{l:'Collection Rate',v:`${data.totalRevenue>0?((data.totalRevenue-data.outstanding)/data.totalRevenue*100).toFixed(1):0}%`,c:'#22c55e'},{l:'Expiring Documents',v:data.expiringDocs,c:'#ef4444'},{l:'Pending Cheques',v:data.pendingPDC,c:'#f59e0b'}].map((s,i)=>(
-              <div className="stat-mini" key={i}><span style={{color:'#64748b',fontSize:13}}>{s.l}</span><span style={{color:s.c,fontWeight:700}}>{s.v}</span></div>
-            ))}
-          </div>
-        </div>
-      </>}
-      {tab==='ai-chat'&&<div className="card"><AIChat/></div>}
-    </div>
-  );
-}
-
 function Customers(){
   const [rows,setRows]=useState([]);
   const [search,setSearch]=useState('');
@@ -2074,205 +2031,490 @@ function ChartOfAccounts() {
 
 
 // ── CRM Module ────────────────────────────────────────────────────────────────
+
 function CRM() {
-  const [tab, setTab] = useState('pipeline');
+  const [tab, setTab] = useState('dashboard');
   const [summary, setSummary] = useState({});
-  const [leads, setLeads]     = useState([]);
+  const [leads, setLeads] = useState([]);
   const [activities, setActivities] = useState([]);
-  const [modal, setModal]     = useState(false);
+  const [modal, setModal] = useState(false);
+  const [editModal, setEditModal] = useState(false);
+  const [detailModal, setDetailModal] = useState(false);
   const [actModal, setActModal] = useState(false);
-  const [form, setForm]       = useState({ source: 'manual' });
+  const [emailModal, setEmailModal] = useState(false);
+  const [form, setForm] = useState({ source: 'manual', status: 'new' });
   const [actForm, setActForm] = useState({ type: 'call' });
-  const {result:ai, loading:aiL, run:runAI} = useAI('customer-insights');
+  const [emailForm, setEmailForm] = useState({});
+  const [selectedLead, setSelectedLead] = useState(null);
+  const [leadNotes, setLeadNotes] = useState([]);
+  const [leadTimeline, setLeadTimeline] = useState([]);
+  const [newNote, setNewNote] = useState('');
+  const [selected, setSelected] = useState({});
+  const [sourceStats, setSourceStats] = useState([]);
+  const [search, setSearch] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+  const { result: ai, loading: aiL, run: runAI } = useAI('customer-insights');
 
   const load = () => {
-    api('GET','/crm/summary').then(setSummary).catch(()=>{});
-    api('GET','/crm/leads').then(setLeads).catch(()=>{});
-    api('GET','/crm/activities').then(setActivities).catch(()=>{});
+    api('GET', '/crm/summary').then(setSummary).catch(() => {});
+    api('GET', '/crm/leads').then(setLeads).catch(() => {});
+    api('GET', '/crm/activities').then(setActivities).catch(() => {});
+    api('GET', '/crm/leads/stats/sources').then(setSourceStats).catch(() => {});
   };
-  useEffect(()=>{ load(); },[]);
+  useEffect(() => { load(); }, []);
+
+  async function loadLeadDetail(lead) {
+    setSelectedLead(lead);
+    setDetailModal(true);
+    api('GET', `/crm/leads/${lead.id}/notes`).then(setLeadNotes).catch(() => {});
+    api('GET', `/crm/leads/${lead.id}/timeline`).then(setLeadTimeline).catch(() => {});
+  }
 
   async function saveLead() {
-    try { await api('POST','/crm/leads',form); setModal(false); setForm({source:'manual'}); load(); }
-    catch(e) { alert(e.message); }
+    try { await api('POST', '/crm/leads', form); setModal(false); setForm({ source: 'manual', status: 'new' }); load(); }
+    catch (e) { alert(e.message); }
+  }
+  async function updateLead(id, data) {
+    try { await api('PATCH', `/crm/leads/${id}`, data); load(); }
+    catch (e) { alert(e.message); }
+  }
+  async function saveEdit() {
+    try { await api('PUT', `/crm/leads/${form.id}`, form); setEditModal(false); load(); }
+    catch (e) { alert(e.message); }
+  }
+  async function deleteLead(id) {
+    if (!window.confirm('Delete this lead?')) return;
+    try { await api('DELETE', `/crm/leads/${id}`); load(); }
+    catch (e) { alert(e.message); }
   }
   async function saveActivity() {
-    try { await api('POST','/crm/activities',actForm); setActModal(false); setActForm({type:'call'}); load(); }
-    catch(e) { alert(e.message); }
-  }
-  async function updateLead(id, status) {
-    try { await api('PATCH',`/crm/leads/${id}`,{status}); load(); }
-    catch(e) { alert(e.message); }
+    try { await api('POST', '/crm/activities', actForm); setActModal(false); setActForm({ type: 'call' }); load(); }
+    catch (e) { alert(e.message); }
   }
   async function markDone(id) {
-    try { await api('PATCH',`/crm/activities/${id}/done`); load(); }
-    catch(e) { alert(e.message); }
+    try { await api('PATCH', `/crm/activities/${id}/done`); load(); }
+    catch (e) { alert(e.message); }
   }
   async function convertLead(id) {
     if (!window.confirm('Convert this lead to a customer?')) return;
-    try { await api('POST',`/crm/leads/${id}/convert`); alert('Lead converted to customer!'); load(); }
-    catch(e) { alert(e.message); }
+    try { await api('POST', `/crm/leads/${id}/convert`); alert('Converted to customer!'); load(); }
+    catch (e) { alert(e.message); }
+  }
+  async function addNote() {
+    if (!newNote.trim()) return;
+    try {
+      await api('POST', `/crm/leads/${selectedLead.id}/notes`, { content: newNote });
+      setNewNote('');
+      api('GET', `/crm/leads/${selectedLead.id}/timeline`).then(setLeadTimeline);
+    } catch (e) { alert(e.message); }
+  }
+  async function sendEmail() {
+    if (!selectedLead?.email) { alert('Lead has no email address'); return; }
+    try {
+      await api('POST', `/crm/leads/${selectedLead.id}/email`, emailForm);
+      alert('Email sent!');
+      setEmailModal(false);
+      api('GET', `/crm/leads/${selectedLead.id}/timeline`).then(setLeadTimeline);
+    } catch (e) { alert(e.message); }
+  }
+  async function bulkUpdate(status) {
+    const ids = Object.keys(selected).filter(id => selected[id]);
+    if (!ids.length) { alert('Select leads first'); return; }
+    try { await api('POST', '/crm/leads/bulk', { ids, status }); setSelected({}); load(); alert(`Updated ${ids.length} leads`); }
+    catch (e) { alert(e.message); }
   }
 
-  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-  const statusColors = { new:'blue', contacted:'yellow', qualified:'purple', proposal:'teal', won:'green', lost:'red', converted:'green' };
-  const SOURCES = ['manual','website','referral','social','email','phone','exhibition','other'];
-  const STATUSES = ['new','contacted','qualified','proposal','won','lost'];
+  const aed = n => `AED ${(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 0 })}`;
+  const statusColors = { new: 'blue', contacted: 'yellow', qualified: 'purple', proposal: 'teal', won: 'green', lost: 'red', converted: 'green' };
+  const SOURCES = ['manual', 'website', 'referral', 'social', 'email', 'phone', 'exhibition', 'whatsapp', 'other'];
+  const STATUSES = ['new', 'contacted', 'qualified', 'proposal', 'won', 'lost'];
+  const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+  const priorityColor = { low: 'gray', medium: 'blue', high: 'orange', urgent: 'red' };
+
+  const filteredLeads = leads.filter(l => {
+    const matchSearch = !search || l.name.toLowerCase().includes(search.toLowerCase()) || (l.company || '').toLowerCase().includes(search.toLowerCase()) || (l.email || '').includes(search);
+    const matchStatus = filterStatus === 'all' || l.status === filterStatus;
+    return matchSearch && matchStatus;
+  });
+
+  const wonRate = leads.length ? ((leads.filter(l => l.status === 'won').length / leads.length) * 100).toFixed(0) : 0;
+  const avgDealSize = leads.filter(l => l.status === 'won' && l.estimatedValue > 0).length
+    ? (leads.filter(l => l.status === 'won').reduce((s, l) => s + (l.estimatedValue || 0), 0) / leads.filter(l => l.status === 'won' && l.estimatedValue > 0).length)
+    : 0;
 
   return (
     <div>
-      <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
-        <div className="stat"><div className="label">Active Leads</div><div className="value" style={{color:'#14B8A6'}}>{summary.leads||0}</div></div>
-        <div className="stat"><div className="label">Pipeline Value</div><div className="value" style={{color:'#22c55e',fontSize:15}}>{aed(summary.pipeline)}</div></div>
-        <div className="stat"><div className="label">Converted</div><div className="value" style={{color:'#8b5cf6'}}>{summary.converted||0}</div></div>
-        <div className="stat"><div className="label">Open Tasks</div><div className="value" style={{color:'#f59e0b'}}>{summary.openActivities||0}</div></div>
+      {/* KPI Stats */}
+      <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(140px,1fr))' }}>
+        {[
+          { l: 'Total Leads', v: leads.length, c: '#2563eb' },
+          { l: 'Pipeline Value', v: aed(summary.pipeline), c: '#0f766e' },
+          { l: 'Win Rate', v: `${wonRate}%`, c: '#16a34a' },
+          { l: 'Avg Deal Size', v: aed(avgDealSize), c: '#7c3aed' },
+          { l: 'Open Tasks', v: summary.openActivities || 0, c: '#d97706' },
+          { l: 'Converted', v: summary.converted || 0, c: '#14B8A6' },
+        ].map((s, i) => <div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{ color: s.c, fontSize: 16 }}>{s.v}</div></div>)}
       </div>
 
-      {(summary.followUps||[]).length > 0 && (
+      {/* Follow-up alerts */}
+      {(summary.followUps || []).length > 0 && (
         <div className="alert alert-yellow">
-          📅 Follow-ups due: {(summary.followUps||[]).map(l=>`${l.name} (${new Date(l.followUpDate).toLocaleDateString('en-AE')})`).join(', ')}
+          📅 Follow-ups due today: {(summary.followUps || []).map(l => l.name).join(', ')}
         </div>
       )}
 
-      <div className="tabs" style={{flexWrap:'wrap'}}>
-        {[['pipeline','Pipeline'],['activities','Activities'],['all','All Leads']].map(([t,l])=>(
-          <div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>
+      <div className="tabs" style={{ flexWrap: 'wrap' }}>
+        {[['dashboard', 'Overview'], ['leads', 'All Leads'], ['pipeline', 'Pipeline Board'], ['activities', 'Activities'], ['sources', 'Lead Sources']].map(([t, l]) => (
+          <div key={t} className={`tab${tab === t ? ' active' : ''}`} onClick={() => setTab(t)}>{l}</div>
         ))}
+        <button className="btn btn-ai btn-sm" style={{ marginLeft: 'auto' }} onClick={() => runAI({ leads: leads.length, pipeline: summary.pipeline, won: wonRate })} disabled={aiL}>
+          AI Insights {aiL && <Spinner />}
+        </button>
       </div>
+      <AIBox text={ai} loading={aiL} />
 
-      {tab==='pipeline' && <>
-        <div className="toolbar">
-          <button className="btn btn-primary" onClick={()=>{setForm({source:'manual'});setModal(true);}}>+ New Lead</button>
-        </div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(200px,1fr))',gap:12}}>
-          {STATUSES.map(status=>(
-            <div key={status} style={{background:'#111827',border:'1px solid #1e293b',borderRadius:10,padding:12}}>
-              <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
-                <span className={`badge badge-${statusColors[status]||'gray'}`} style={{textTransform:'capitalize'}}>{status}</span>
-                <span style={{fontSize:12,color:'#64748b'}}>{leads.filter(l=>l.status===status).length}</span>
-              </div>
-              {leads.filter(l=>l.status===status).map(lead=>(
-                <div key={lead.id} style={{background:'#1e293b',borderRadius:8,padding:10,marginBottom:8}}>
-                  <div style={{fontWeight:600,fontSize:13,color:'#fff',marginBottom:2}}>{lead.name}</div>
-                  <div style={{fontSize:11,color:'#64748b',marginBottom:6}}>{lead.company}</div>
-                  {lead.estimatedValue>0 && <div style={{fontSize:12,color:'#22c55e',marginBottom:6}}>{aed(lead.estimatedValue)}</div>}
-                  <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
-                    {status!=='won'&&status!=='converted'&&status!=='lost'&&(
-                      <select style={{fontSize:11,padding:'2px 4px',width:'100%'}} onChange={e=>updateLead(lead.id,e.target.value)} defaultValue="">
-                        <option value="" disabled>Move to...</option>
-                        {STATUSES.filter(s=>s!==status).map(s=><option key={s} value={s}>{s}</option>)}
-                      </select>
-                    )}
-                    {(status==='qualified'||status==='proposal')&&(
-                      <button className="btn btn-sm btn-primary" style={{fontSize:11,padding:'3px 8px'}} onClick={()=>convertLead(lead.id)}>→ Customer</button>
-                    )}
+      {/* ── Overview Tab ── */}
+      {tab === 'dashboard' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          {/* Stage breakdown */}
+          <div className="card">
+            <h3>Pipeline by Stage</h3>
+            {STATUSES.map(s => {
+              const stageLeads = leads.filter(l => l.status === s);
+              const value = stageLeads.reduce((sum, l) => sum + (l.estimatedValue || 0), 0);
+              const maxVal = Math.max(...STATUSES.map(st => leads.filter(l => l.status === st).reduce((sum, l) => sum + (l.estimatedValue || 0), 0)), 1);
+              return (
+                <div key={s} style={{ marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 13 }}>
+                    <span><span className={`badge badge-${statusColors[s]}`}>{s}</span> <span style={{ color: '#64748b', fontSize: 11 }}>({stageLeads.length})</span></span>
+                    <span style={{ fontWeight: 600 }}>{aed(value)}</span>
+                  </div>
+                  <div style={{ height: 6, background: '#f1f5f9', borderRadius: 3 }}>
+                    <div style={{ width: `${(value / maxVal) * 100}%`, height: '100%', background: '#14B8A6', borderRadius: 3, transition: '.3s' }} />
                   </div>
                 </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      </>}
-
-      {tab==='activities' && <>
-        <div className="toolbar">
-          <button className="btn btn-primary" onClick={()=>{setActForm({type:'call'});setActModal(true);}}>+ New Activity</button>
-        </div>
-        <div className="card" style={{padding:0}}><div className="table-wrap"><table>
-          <thead><tr><th>Type</th><th>Subject</th><th>Related To</th><th>Due Date</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>{activities.map(a=>(
-            <tr key={a.id} style={{opacity:a.done?0.5:1}}>
-              <td><span className="badge badge-blue">{a.type}</span></td>
-              <td style={{fontWeight:500}}>{a.subject}</td>
-              <td style={{fontSize:12,color:'#64748b'}}>{a.relatedTo} {a.relatedId}</td>
-              <td style={{color:a.dueDate&&new Date(a.dueDate)<new Date()&&!a.done?'#ef4444':'inherit',fontSize:12}}>
-                {a.dueDate?new Date(a.dueDate).toLocaleDateString('en-AE'):'—'}
-              </td>
-              <td><span className={`badge badge-${a.done?'green':'yellow'}`}>{a.done?'Done':'Pending'}</span></td>
-              <td>{!a.done&&<button className="btn btn-sm btn-ghost" onClick={()=>markDone(a.id)}>✓ Done</button>}</td>
-            </tr>
-          ))}</tbody>
-        </table></div></div>
-      </>}
-
-      {tab==='all' && <>
-        <div className="toolbar">
-          <button className="btn btn-primary" onClick={()=>{setForm({source:'manual'});setModal(true);}}>+ New Lead</button>
-        </div>
-        <div className="card" style={{padding:0}}><div className="table-wrap"><table>
-          <thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>Source</th><th>Value</th><th>Status</th><th>Follow Up</th><th>Actions</th></tr></thead>
-          <tbody>{leads.map(l=>(
-            <tr key={l.id}>
-              <td style={{fontWeight:500}}>{l.name}</td>
-              <td>{l.company}</td>
-              <td style={{fontSize:12}}>{l.phone}</td>
-              <td><span className="badge badge-gray">{l.source}</span></td>
-              <td style={{color:'#22c55e'}}>{l.estimatedValue>0?aed(l.estimatedValue):'—'}</td>
-              <td><span className={`badge badge-${statusColors[l.status]||'gray'}`}>{l.status}</span></td>
-              <td style={{fontSize:12,color:l.followUpDate&&new Date(l.followUpDate)<new Date()?'#ef4444':'inherit'}}>
-                {l.followUpDate?new Date(l.followUpDate).toLocaleDateString('en-AE'):'—'}
-              </td>
-              <td style={{display:'flex',gap:4}}>
-                {l.status!=='converted'&&l.status!=='lost'&&(
-                  <button className="btn btn-sm btn-ghost" onClick={()=>convertLead(l.id)}>→ Customer</button>
-                )}
-              </td>
-            </tr>
-          ))}</tbody>
-        </table></div></div>
-      </>}
-
-      {/* Lead Modal */}
-      {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
-        <div className="modal" style={{maxWidth:520}}><h2>New Lead</h2>
-          <div className="form-grid">
-            {[['name','Contact Name',true],['company','Company'],['email','Email'],['phone','Phone']].map(([k,l,req])=>(
-              <div className="form-group" key={k}><label>{l}</label><input value={form[k]||''} onChange={e=>setForm({...form,[k]:e.target.value})} required={req}/></div>
+              );
+            })}
+          </div>
+          {/* Upcoming activities */}
+          <div className="card">
+            <h3>Upcoming Activities</h3>
+            {activities.filter(a => !a.done).slice(0, 6).map(a => (
+              <div key={a.id} className="stat-mini">
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>{a.subject}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{a.type} {a.dueDate ? `— ${new Date(a.dueDate).toLocaleDateString('en-AE')}` : ''}</div>
+                </div>
+                <button className="btn btn-sm btn-primary" onClick={() => markDone(a.id)}>Done</button>
+              </div>
             ))}
+            {!activities.filter(a => !a.done).length && <div style={{ color: '#94a3b8', fontSize: 13 }}>No pending activities</div>}
+          </div>
+        </div>
+      )}
+
+      {/* ── All Leads Tab ── */}
+      {tab === 'leads' && (
+        <>
+          <div className="toolbar" style={{ flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => { setForm({ source: 'manual', status: 'new' }); setModal(true); }}>+ New Lead</button>
+            <input placeholder="Search leads..." value={search} onChange={e => setSearch(e.target.value)} style={{ width: 200 }} />
+            <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{ width: 130 }}>
+              <option value="all">All Status</option>
+              {STATUSES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
+            </select>
+            {Object.values(selected).some(Boolean) && <>
+              <span style={{ fontSize: 12, color: '#64748b' }}>{Object.values(selected).filter(Boolean).length} selected</span>
+              {STATUSES.map(s => <button key={s} className="btn btn-sm btn-ghost" onClick={() => bulkUpdate(s)}>→ {s}</button>)}
+            </>}
+          </div>
+          <div className="card" style={{ padding: 0 }}><div className="table-wrap"><table>
+            <thead><tr>
+              <th><input type="checkbox" onChange={e => setSelected(e.target.checked ? Object.fromEntries(filteredLeads.map(l => [l.id, true])) : {})} /></th>
+              <th>Name</th><th>Company</th><th>Email / Phone</th><th>Source</th><th>Value</th><th>Status</th><th>Follow-up</th><th>Actions</th>
+            </tr></thead>
+            <tbody>{filteredLeads.map(l => (
+              <tr key={l.id}>
+                <td><input type="checkbox" checked={!!selected[l.id]} onChange={e => setSelected({ ...selected, [l.id]: e.target.checked })} /></td>
+                <td><div style={{ fontWeight: 600, cursor: 'pointer', color: '#14B8A6' }} onClick={() => loadLeadDetail(l)}>{l.name}</div></td>
+                <td style={{ fontSize: 12, color: '#64748b' }}>{l.company || '—'}</td>
+                <td style={{ fontSize: 12 }}>
+                  {l.email && <div>{l.email}</div>}
+                  {l.phone && <div style={{ color: '#64748b' }}>{l.phone}</div>}
+                </td>
+                <td><span className="badge badge-gray" style={{ fontSize: 10 }}>{l.source}</span></td>
+                <td style={{ fontWeight: 500, color: '#16a34a' }}>{l.estimatedValue > 0 ? aed(l.estimatedValue) : '—'}</td>
+                <td>
+                  <select value={l.status} onChange={e => updateLead(l.id, { status: e.target.value })}
+                    style={{ fontSize: 11, padding: '2px 6px', borderRadius: 5, border: '1px solid #e2e8f0', background: '#fff' }}>
+                    {STATUSES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
+                  </select>
+                </td>
+                <td style={{ fontSize: 12, color: l.followUpDate && new Date(l.followUpDate) < new Date() ? '#dc2626' : '#64748b' }}>
+                  {l.followUpDate ? new Date(l.followUpDate).toLocaleDateString('en-AE') : '—'}
+                </td>
+                <td>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button className="btn btn-sm btn-ghost" onClick={() => loadLeadDetail(l)}>View</button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => { setForm(l); setEditModal(true); }}>Edit</button>
+                    <button className="btn btn-sm btn-danger" onClick={() => deleteLead(l.id)}>Del</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {filteredLeads.length === 0 && <tr><td colSpan={9} className="empty">No leads found</td></tr>}
+            </tbody>
+          </table></div></div>
+        </>
+      )}
+
+      {/* ── Pipeline Board Tab ── */}
+      {tab === 'pipeline' && (
+        <>
+          <div className="toolbar">
+            <button className="btn btn-primary" onClick={() => { setForm({ source: 'manual', status: 'new' }); setModal(true); }}>+ New Lead</button>
+          </div>
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {STATUSES.map(status => {
+              const stageLeads = leads.filter(l => l.status === status);
+              const stageValue = stageLeads.reduce((s, l) => s + (l.estimatedValue || 0), 0);
+              return (
+                <div key={status} style={{ minWidth: 210, flex: '0 0 210px' }}>
+                  <div style={{ background: '#f8fafc', borderRadius: '8px 8px 0 0', padding: '8px 12px', border: '1px solid #e2e8f0', borderBottom: 'none' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className={`badge badge-${statusColors[status]}`}>{status.charAt(0).toUpperCase() + status.slice(1)}</span>
+                      <span style={{ fontSize: 12, color: '#64748b' }}>{stageLeads.length}</span>
+                    </div>
+                    {stageValue > 0 && <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{aed(stageValue)}</div>}
+                  </div>
+                  <div style={{ minHeight: 250, background: '#f8fafc', borderRadius: '0 0 8px 8px', border: '1px solid #e2e8f0', padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {stageLeads.map(l => (
+                      <div key={l.id} style={{ background: '#fff', borderRadius: 8, padding: 12, border: '1px solid #e2e8f0', cursor: 'pointer' }}
+                        onClick={() => loadLeadDetail(l)}>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: '#1e293b', marginBottom: 2 }}>{l.name}</div>
+                        {l.company && <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4 }}>{l.company}</div>}
+                        {l.estimatedValue > 0 && <div style={{ fontSize: 12, fontWeight: 700, color: '#16a34a', marginBottom: 4 }}>{aed(l.estimatedValue)}</div>}
+                        <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
+                          <button className="btn btn-sm btn-ghost" style={{ fontSize: 10, padding: '2px 6px' }} onClick={e => { e.stopPropagation(); setForm(l); setEditModal(true); }}>Edit</button>
+                          {(status === 'qualified' || status === 'proposal') && (
+                            <button className="btn btn-sm btn-primary" style={{ fontSize: 10, padding: '2px 6px' }} onClick={e => { e.stopPropagation(); convertLead(l.id); }}>Convert</button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {stageLeads.length === 0 && <div style={{ textAlign: 'center', color: '#cbd5e1', fontSize: 12, padding: '20px 0' }}>Empty</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* ── Activities Tab ── */}
+      {tab === 'activities' && (
+        <>
+          <div className="toolbar">
+            <button className="btn btn-primary" onClick={() => { setActForm({ type: 'call' }); setActModal(true); }}>+ New Activity</button>
+          </div>
+          <div className="card" style={{ padding: 0 }}><div className="table-wrap"><table>
+            <thead><tr><th>Type</th><th>Subject</th><th>Related To</th><th>Due Date</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>{activities.map(a => (
+              <tr key={a.id} style={{ opacity: a.done ? 0.5 : 1 }}>
+                <td><span className="badge badge-blue">{a.type}</span></td>
+                <td style={{ fontWeight: 500 }}>{a.subject}</td>
+                <td style={{ fontSize: 12, color: '#64748b' }}>{a.relatedTo} {a.relatedId}</td>
+                <td style={{ color: a.dueDate && new Date(a.dueDate) < new Date() && !a.done ? '#ef4444' : '#64748b', fontSize: 12 }}>
+                  {a.dueDate ? new Date(a.dueDate).toLocaleDateString('en-AE') : '—'}
+                </td>
+                <td><span className={`badge badge-${a.done ? 'green' : 'yellow'}`}>{a.done ? 'Done' : 'Pending'}</span></td>
+                <td>{!a.done && <button className="btn btn-sm btn-ghost" onClick={() => markDone(a.id)}>✓ Done</button>}</td>
+              </tr>
+            ))}
+            {activities.length === 0 && <tr><td colSpan={6} className="empty">No activities yet</td></tr>}
+            </tbody>
+          </table></div></div>
+        </>
+      )}
+
+      {/* ── Lead Sources Tab ── */}
+      {tab === 'sources' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div className="card">
+            <h3>Leads by Source</h3>
+            {sourceStats.map(s => {
+              const maxCount = Math.max(...sourceStats.map(x => x.count), 1);
+              return (
+                <div key={s.source} style={{ marginBottom: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
+                    <span style={{ fontWeight: 500, textTransform: 'capitalize' }}>{s.source}</span>
+                    <span style={{ color: '#64748b' }}>{s.count} leads · {aed(s.totalValue)}</span>
+                  </div>
+                  <div style={{ height: 8, background: '#f1f5f9', borderRadius: 4 }}>
+                    <div style={{ width: `${(s.count / maxCount) * 100}%`, height: '100%', background: '#14B8A6', borderRadius: 4 }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="card">
+            <h3>Conversion by Source</h3>
+            {sourceStats.map(s => (
+              <div key={s.source} className="stat-mini">
+                <span style={{ fontWeight: 500, textTransform: 'capitalize' }}>{s.source}</span>
+                <div style={{ display: 'flex', gap: 10, fontSize: 12 }}>
+                  <span style={{ color: '#64748b' }}>{s.count} leads</span>
+                  <span style={{ color: '#16a34a', fontWeight: 600 }}>{s.won} won ({s.count > 0 ? Math.round((s.won / s.count) * 100) : 0}%)</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── New Lead Modal ── */}
+      {modal && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setModal(false)}>
+        <div className="modal" style={{ maxWidth: 580 }}>
+          <h2>New Lead</h2>
+          <div className="form-grid">
+            <div className="form-group"><label>Name *</label><input value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="form-group"><label>Company</label><input value={form.company || ''} onChange={e => setForm({ ...form, company: e.target.value })} /></div>
+            <div className="form-group"><label>Email</label><input type="email" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="form-group"><label>Phone</label><input value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
             <div className="form-group"><label>Source</label>
-              <select value={form.source||'manual'} onChange={e=>setForm({...form,source:e.target.value})}>
-                {SOURCES.map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
+              <select value={form.source || 'manual'} onChange={e => setForm({ ...form, source: e.target.value })}>
+                {SOURCES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
               </select>
             </div>
-            <div className="form-group"><label>Estimated Value (AED)</label>
-              <input type="number" value={form.estimatedValue||''} onChange={e=>setForm({...form,estimatedValue:parseFloat(e.target.value)||0})}/>
+            <div className="form-group"><label>Status</label>
+              <select value={form.status || 'new'} onChange={e => setForm({ ...form, status: e.target.value })}>
+                {STATUSES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
+              </select>
             </div>
-            <div className="form-group"><label>Follow Up Date</label>
-              <input type="date" value={form.followUpDate||''} onChange={e=>setForm({...form,followUpDate:e.target.value})}/>
-            </div>
-            <div className="form-group"><label>Notes</label>
-              <input value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/>
-            </div>
+            <div className="form-group"><label>Estimated Value (AED)</label><input type="number" value={form.estimatedValue || ''} onChange={e => setForm({ ...form, estimatedValue: parseFloat(e.target.value) || 0 })} /></div>
+            <div className="form-group"><label>Follow-up Date</label><input type="date" value={form.followUpDate || ''} onChange={e => setForm({ ...form, followUpDate: e.target.value })} /></div>
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Notes</label><textarea value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value })} style={{ minHeight: 60 }} /></div>
           </div>
-          <div style={{display:'flex',gap:8,marginTop:16}}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <button className="btn btn-primary" onClick={saveLead}>Save Lead</button>
-            <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+            <button className="btn btn-ghost" onClick={() => setModal(false)}>Cancel</button>
           </div>
         </div>
       </div>}
 
-      {/* Activity Modal */}
-      {actModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setActModal(false)}>
-        <div className="modal" style={{maxWidth:420}}><h2>New Activity</h2>
+      {/* ── Edit Lead Modal ── */}
+      {editModal && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setEditModal(false)}>
+        <div className="modal" style={{ maxWidth: 580 }}>
+          <h2>Edit Lead</h2>
           <div className="form-grid">
-            <div className="form-group"><label>Type</label>
-              <select value={actForm.type} onChange={e=>setActForm({...actForm,type:e.target.value})}>
-                {['call','email','meeting','follow-up','task','demo','other'].map(t=><option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>)}
+            <div className="form-group"><label>Name *</label><input value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="form-group"><label>Company</label><input value={form.company || ''} onChange={e => setForm({ ...form, company: e.target.value })} /></div>
+            <div className="form-group"><label>Email</label><input type="email" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="form-group"><label>Phone</label><input value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
+            <div className="form-group"><label>Source</label>
+              <select value={form.source || 'manual'} onChange={e => setForm({ ...form, source: e.target.value })}>
+                {SOURCES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
               </select>
             </div>
-            <div className="form-group"><label>Subject</label>
-              <input value={actForm.subject||''} onChange={e=>setActForm({...actForm,subject:e.target.value})}/>
+            <div className="form-group"><label>Status</label>
+              <select value={form.status || 'new'} onChange={e => setForm({ ...form, status: e.target.value })}>
+                {STATUSES.map(s => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
+              </select>
             </div>
-            <div className="form-group"><label>Due Date</label>
-              <input type="date" value={actForm.dueDate||''} onChange={e=>setActForm({...actForm,dueDate:e.target.value})}/>
+            <div className="form-group"><label>Estimated Value (AED)</label><input type="number" value={form.estimatedValue || ''} onChange={e => setForm({ ...form, estimatedValue: parseFloat(e.target.value) || 0 })} /></div>
+            <div className="form-group"><label>Follow-up Date</label><input type="date" value={form.followUpDate || ''} onChange={e => setForm({ ...form, followUpDate: e.target.value })} /></div>
+            <div className="form-group"><label>Assigned To</label><input value={form.assignedTo || ''} onChange={e => setForm({ ...form, assignedTo: e.target.value })} placeholder="Staff name" /></div>
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Notes</label><textarea value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value })} style={{ minHeight: 60 }} /></div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+            <button className="btn btn-primary" onClick={saveEdit}>Save Changes</button>
+            <button className="btn btn-ghost" onClick={() => setEditModal(false)}>Cancel</button>
+          </div>
+        </div>
+      </div>}
+
+      {/* ── Lead Detail Modal ── */}
+      {detailModal && selectedLead && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setDetailModal(false)}>
+        <div className="modal" style={{ maxWidth: 680 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
+            <div>
+              <h2 style={{ marginBottom: 4 }}>{selectedLead.name}</h2>
+              <div style={{ fontSize: 13, color: '#64748b' }}>{selectedLead.company} {selectedLead.email && `• ${selectedLead.email}`} {selectedLead.phone && `• ${selectedLead.phone}`}</div>
             </div>
-            <div className="form-group"><label>Notes</label>
-              <input value={actForm.description||''} onChange={e=>setActForm({...actForm,description:e.target.value})}/>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <span className={`badge badge-${statusColors[selectedLead.status]}`}>{selectedLead.status}</span>
+              {selectedLead.estimatedValue > 0 && <span style={{ fontWeight: 700, color: '#16a34a', fontSize: 14 }}>{aed(selectedLead.estimatedValue)}</span>}
             </div>
           </div>
-          <div style={{display:'flex',gap:8,marginTop:16}}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary btn-sm" onClick={() => { setDetailModal(false); setForm(selectedLead); setEditModal(true); }}>Edit Lead</button>
+            {selectedLead.email && <button className="btn btn-blue btn-sm" onClick={() => setEmailModal(true)}>📧 Send Email</button>}
+            {(selectedLead.status === 'qualified' || selectedLead.status === 'proposal') && (
+              <button className="btn btn-sm btn-primary" onClick={() => { setDetailModal(false); convertLead(selectedLead.id); }}>Convert to Customer</button>
+            )}
+            <button className="btn btn-sm btn-ghost" onClick={() => { setActForm({ type: 'call', relatedTo: 'lead', relatedId: selectedLead.id }); setActModal(true); }}>+ Activity</button>
+          </div>
+
+          {/* Timeline */}
+          <h3 style={{ marginBottom: 12 }}>Timeline</h3>
+          <div style={{ maxHeight: 200, overflowY: 'auto', marginBottom: 16 }}>
+            {leadTimeline.length === 0 && <div style={{ color: '#94a3b8', fontSize: 13 }}>No activity yet</div>}
+            {leadTimeline.map((item, i) => (
+              <div key={i} style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+                <div style={{ width: 28, height: 28, borderRadius: '50%', background: item.type === 'note' ? '#f0fdf4' : '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, flexShrink: 0 }}>
+                  {item.type === 'note' ? '📝' : item.type === 'email' ? '📧' : item.type === 'call' ? '📞' : '✓'}
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>{item.subject || item.content}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{item.type} • {new Date(item.createdAt).toLocaleDateString('en-AE')}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Add note */}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input value={newNote} onChange={e => setNewNote(e.target.value)} placeholder="Add a note..." style={{ flex: 1 }}
+              onKeyDown={e => e.key === 'Enter' && addNote()} />
+            <button className="btn btn-primary" onClick={addNote}>Add Note</button>
+          </div>
+        </div>
+      </div>}
+
+      {/* ── Email Modal ── */}
+      {emailModal && selectedLead && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setEmailModal(false)}>
+        <div className="modal" style={{ maxWidth: 480 }}>
+          <h2>Send Email to {selectedLead.name}</h2>
+          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 14 }}>To: {selectedLead.email}</div>
+          <div className="form-grid">
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Subject</label><input value={emailForm.subject || ''} onChange={e => setEmailForm({ ...emailForm, subject: e.target.value })} /></div>
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Message</label><textarea value={emailForm.message || ''} onChange={e => setEmailForm({ ...emailForm, message: e.target.value })} style={{ minHeight: 120 }} /></div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+            <button className="btn btn-primary" onClick={sendEmail}>Send Email</button>
+            <button className="btn btn-ghost" onClick={() => setEmailModal(false)}>Cancel</button>
+          </div>
+          <div style={{ marginTop: 10, fontSize: 11, color: '#94a3b8' }}>Configure SMTP in Settings to enable email sending</div>
+        </div>
+      </div>}
+
+      {/* ── Activity Modal ── */}
+      {actModal && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setActModal(false)}>
+        <div className="modal" style={{ maxWidth: 480 }}>
+          <h2>New Activity</h2>
+          <div className="form-grid">
+            <div className="form-group"><label>Type</label>
+              <select value={actForm.type} onChange={e => setActForm({ ...actForm, type: e.target.value })}>
+                {['call', 'email', 'meeting', 'task', 'follow-up', 'demo', 'proposal'].map(t => <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label>Due Date</label><input type="date" value={actForm.dueDate || ''} onChange={e => setActForm({ ...actForm, dueDate: e.target.value })} /></div>
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Subject</label><input value={actForm.subject || ''} onChange={e => setActForm({ ...actForm, subject: e.target.value })} /></div>
+            <div className="form-group" style={{ gridColumn: '1/-1' }}><label>Description</label><textarea value={actForm.description || ''} onChange={e => setActForm({ ...actForm, description: e.target.value })} style={{ minHeight: 60 }} /></div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <button className="btn btn-primary" onClick={saveActivity}>Save</button>
-            <button className="btn btn-ghost" onClick={()=>setActModal(false)}>Cancel</button>
+            <button className="btn btn-ghost" onClick={() => setActModal(false)}>Cancel</button>
           </div>
         </div>
       </div>}
@@ -2280,7 +2522,7 @@ function CRM() {
   );
 }
 
-// ── Quotations ────────────────────────────────────────────────────────────────
+
 function Quotations() {
   const [rows, setRows]       = useState([]);
   const [modal, setModal]     = useState(false);
@@ -2582,212 +2824,7 @@ function EmployeeReport() {
   );
 }
 
-function TaxReport() {
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [data, setData] = useState(null);
-  useEffect(()=>{ api('GET',`/reports/tax?year=${year}`).then(setData).catch(()=>{}); },[year]);
-  const aed = n => `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-  if (!data) return <div className="empty">Loading...</div>;
-  const totalNet = (data.quarters||[]).reduce((s,q)=>s+q.netVAT,0);
-  return (
-    <div>
-      <div className="toolbar">
-        <div className="form-group"><label>Year</label>
-          <select value={year} onChange={e=>setYear(parseInt(e.target.value))} style={{width:100}}>
-            {[2024,2025,2026,2027].map(y=><option key={y} value={y}>{y}</option>)}
-          </select>
-        </div>
-        <span style={{marginLeft:'auto',color:'#64748b',fontSize:13}}>Annual Net VAT: <strong style={{color:totalNet>0?'#ef4444':'#22c55e'}}>{aed(totalNet)}</strong></span>
-      </div>
-      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
-        <thead><tr><th>Quarter</th><th>Taxable Sales</th><th>Output VAT</th><th>Taxable Purchases</th><th>Input VAT</th><th>Net VAT Payable</th></tr></thead>
-        <tbody>{(data.quarters||[]).map(q=>(
-          <tr key={q.label}>
-            <td style={{fontWeight:700,color:'#14B8A6'}}>{q.label}</td>
-            <td>{aed(q.salesTaxable)}</td>
-            <td style={{color:'#f59e0b'}}>{aed(q.outputVAT)}</td>
-            <td>{aed(q.purchTaxable)}</td>
-            <td style={{color:'#f59e0b'}}>{aed(q.inputVAT)}</td>
-            <td style={{fontWeight:700,color:q.netVAT>0?'#ef4444':'#22c55e'}}>{aed(q.netVAT)}</td>
-          </tr>
-        ))}
-        <tr style={{fontWeight:700,borderTop:'2px solid #334155'}}>
-          <td style={{color:'#fff'}}>Annual Total</td>
-          <td>{aed((data.quarters||[]).reduce((s,q)=>s+q.salesTaxable,0))}</td>
-          <td style={{color:'#f59e0b'}}>{aed((data.quarters||[]).reduce((s,q)=>s+q.outputVAT,0))}</td>
-          <td>{aed((data.quarters||[]).reduce((s,q)=>s+q.purchTaxable,0))}</td>
-          <td style={{color:'#f59e0b'}}>{aed((data.quarters||[]).reduce((s,q)=>s+q.inputVAT,0))}</td>
-          <td style={{color:totalNet>0?'#ef4444':'#22c55e'}}>{aed(totalNet)}</td>
-        </tr>
-        </tbody>
-      </table></div></div>
-    </div>
-  );
-}
-
 // ── Company Settings ──────────────────────────────────────────────────────────
-function CompanySettings() {
-  const [tab, setTab] = useState('company');
-  const [settings, setSettings] = useState({});
-  const [users, setUsers]       = useState([]);
-  const [form, setForm]         = useState({});
-  const [userForm, setUserForm] = useState({ role: 'staff' });
-  const [editingUser, setEditingUser] = useState(null);
-  const [pwForm, setPwForm]     = useState({});
-  const [msg, setMsg]           = useState('');
-
-  const load = () => {
-    api('GET','/settings-co').then(s=>{ setSettings(s); setForm(s); }).catch(()=>{});
-    api('GET','/settings-co/users').then(setUsers).catch(()=>{});
-  };
-  useEffect(()=>{ load(); },[]);
-
-  async function saveSettings() {
-    try { await api('POST','/settings-co',form); setMsg('Settings saved!'); setTimeout(()=>setMsg(''),3000); }
-    catch(e) { alert(e.message); }
-  }
-
-  async function saveUser() {
-    try {
-      if (editingUser) {
-        await api('PUT',`/settings-co/users/${editingUser.id}`,userForm);
-      } else {
-        if (!userForm.password) { alert('Password required'); return; }
-        await api('POST','/settings-co/users',userForm);
-      }
-      setUserForm({role:'staff'}); setEditingUser(null); load();
-    } catch(e) { alert(e.message); }
-  }
-
-  async function changePassword() {
-    try {
-      await api('POST','/settings-co/change-password',pwForm);
-      setMsg('Password changed!'); setPwForm({}); setTimeout(()=>setMsg(''),3000);
-    } catch(e) { alert(e.message); }
-  }
-
-  return (
-    <div>
-      {msg && <div className="alert alert-green">{msg}</div>}
-      <div className="tabs">
-        {[['company','Company Info'],['users','Users'],['password','Change Password'],['ai','AI Setup']].map(([t,l])=>(
-          <div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>
-        ))}
-      </div>
-
-      {tab==='company' && (
-        <div className="card"><h3>Company Information</h3>
-          <div className="form-grid">
-            {[['companyName','Company Name'],['address','Address'],['phone','Phone'],['email','Email'],['website','Website'],['trn','UAE TRN']].map(([k,l])=>(
-              <div className="form-group" key={k}><label>{l}</label><input value={form[k]||''} onChange={e=>setForm({...form,[k]:e.target.value})}/></div>
-            ))}
-            <div className="form-group"><label>Currency</label>
-              <select value={form.currency||'AED'} onChange={e=>setForm({...form,currency:e.target.value})}>
-                {['AED','USD','EUR','GBP','SAR','QAR','KWD','BHD','OMR'].map(c=><option key={c} value={c}>{c}</option>)}
-              </select>
-            </div>
-            <div className="form-group"><label>Default VAT Rate (%)</label>
-              <input type="number" value={form.vatRate||5} onChange={e=>setForm({...form,vatRate:parseFloat(e.target.value)||5})}/>
-            </div>
-            <div className="form-group"><label>Invoice Prefix</label>
-              <input value={form.invoicePrefix||'INV'} onChange={e=>setForm({...form,invoicePrefix:e.target.value})}/>
-            </div>
-          </div>
-          <div className="form-group" style={{marginTop:12}}><label>Invoice Terms</label>
-            <textarea value={form.invoiceTerms||''} onChange={e=>setForm({...form,invoiceTerms:e.target.value})} style={{minHeight:60}}/>
-          </div>
-          <div className="form-group" style={{marginTop:12}}><label>Invoice Footer</label>
-            <textarea value={form.invoiceFooter||''} onChange={e=>setForm({...form,invoiceFooter:e.target.value})} style={{minHeight:60}}/>
-          </div>
-          <button className="btn btn-primary" style={{marginTop:16}} onClick={saveSettings}>Save Settings</button>
-        </div>
-      )}
-
-      {tab==='users' && (
-        <div>
-          <div className="card" style={{padding:0,marginBottom:16}}><div className="table-wrap"><table>
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>{users.map(u=>(
-              <tr key={u.id}>
-                <td style={{fontWeight:500}}>{u.name}</td>
-                <td style={{fontSize:12,color:'#94a3b8'}}>{u.email}</td>
-                <td><span className={`badge badge-${u.role==='admin'?'purple':u.role==='manager'?'blue':'gray'}`}>{u.role}</span></td>
-                <td><span className={`badge badge-${(u.active===1||u.active===true)?'green':'red'}`}>{(u.active===1||u.active===true)?'Active':'Inactive'}</span></td>
-                <td><button className="btn btn-sm btn-ghost" onClick={()=>{setEditingUser(u);setUserForm({name:u.name,email:u.email,role:u.role,active:(u.active===1||u.active===true)});}}>Edit</button></td>
-              </tr>
-            ))}</tbody>
-          </table></div></div>
-          <div className="card"><h3>{editingUser?`Edit — ${editingUser.name}`:'Add User'}</h3>
-            <div className="form-grid">
-              <div className="form-group"><label>Name</label><input value={userForm.name||''} onChange={e=>setUserForm({...userForm,name:e.target.value})}/></div>
-              <div className="form-group"><label>Email</label><input type="email" value={userForm.email||''} onChange={e=>setUserForm({...userForm,email:e.target.value})}/></div>
-              <div className="form-group"><label>{editingUser?'New Password (blank = keep)':'Password *'}</label>
-                <input type="password" value={userForm.password||''} onChange={e=>setUserForm({...userForm,password:e.target.value})} placeholder={editingUser?'Leave blank to keep':''}/>
-              </div>
-              <div className="form-group"><label>Role</label>
-                <select value={userForm.role||'staff'} onChange={e=>setUserForm({...userForm,role:e.target.value})}>
-                  {['admin','manager','accountant','hr','staff'].map(r=><option key={r} value={r}>{r.charAt(0).toUpperCase()+r.slice(1)}</option>)}
-                </select>
-              </div>
-              {editingUser&&<div className="form-group"><label>Status</label>
-                <select value={userForm.active?'1':'0'} onChange={e=>setUserForm({...userForm,active:e.target.value==='1'})}>
-                  <option value="1">Active</option><option value="0">Inactive</option>
-                </select>
-              </div>}
-            </div>
-            <div style={{display:'flex',gap:8,marginTop:14}}>
-              <button className="btn btn-primary" onClick={saveUser}>{editingUser?'Update':'Add User'}</button>
-              {editingUser&&<button className="btn btn-ghost" onClick={()=>{setEditingUser(null);setUserForm({role:'staff'});}}>Cancel</button>}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab==='password' && (
-        <div className="card" style={{maxWidth:400}}><h3>Change Password</h3>
-          <div className="form-group" style={{marginBottom:12}}><label>Current Password</label>
-            <input type="password" value={pwForm.currentPassword||''} onChange={e=>setPwForm({...pwForm,currentPassword:e.target.value})}/>
-          </div>
-          <div className="form-group" style={{marginBottom:12}}><label>New Password</label>
-            <input type="password" value={pwForm.newPassword||''} onChange={e=>setPwForm({...pwForm,newPassword:e.target.value})}/>
-          </div>
-          <div className="form-group" style={{marginBottom:16}}><label>Confirm New Password</label>
-            <input type="password" value={pwForm.confirm||''} onChange={e=>setPwForm({...pwForm,confirm:e.target.value})}/>
-          </div>
-          <button className="btn btn-primary" onClick={()=>{
-            if(pwForm.newPassword!==pwForm.confirm){alert('Passwords do not match');return;}
-            changePassword();
-          }}>Change Password</button>
-        </div>
-      )}
-
-      {tab==='ai' && (
-        <div>
-          <div className="card">
-            <h3>AI Configuration</h3>
-            <div className="alert alert-purple" style={{marginBottom:16}}>
-              ✦ AI features use Claude (Anthropic). Add your API key to the <code>.env</code> file as <code>ANTHROPIC_API_KEY=sk-ant-...</code> then restart the server.
-            </div>
-            <div style={{background:'#0d1117',padding:14,borderRadius:8,fontFamily:'monospace',fontSize:13,color:'#22c55e',marginBottom:12}}>
-              ANTHROPIC_API_KEY=sk-ant-api03-...
-            </div>
-            <div style={{fontSize:13,color:'#64748b'}}>
-              Get a key at <strong style={{color:'#14B8A6'}}>console.anthropic.com</strong>
-            </div>
-          </div>
-          <div className="card">
-            <h3>System Information</h3>
-            {[['ERP Version','2.1.0'],['Database','SQLite (local)'],['VAT Rate','5% (UAE FTA)'],['Currency','AED'],['Support','admin@ddotsmedia.com']].map(([l,v])=>(
-              <div className="stat-mini" key={l}><span style={{color:'#64748b',fontSize:12}}>{l}</span><span style={{fontSize:13}}>{v}</span></div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-
 // ── HR Advanced Module ────────────────────────────────────────────────────────
 function HRModule() {
   const [tab, setTab] = useState('overview');
@@ -6940,6 +6977,639 @@ function TaxReport(){
   </div>);
 }
 
+
+// ══════════════════════════════════════════════════════════════════════════════
+// PURCHASING & INVENTORY — Enhanced Modules
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Enhanced Products with Edit, Price History, Stock History ─────────────────
+function ProductsEnhanced(){
+  const [rows,setRows]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [editModal,setEditModal]=useState(false);
+  const [detailModal,setDetailModal]=useState(false);
+  const [form,setForm]=useState({vatRate:5,unit:'pcs'});
+  const [selected,setSelected]=useState(null);
+  const [movements,setMovements]=useState([]);
+  const [search,setSearch]=useState('');
+  const [catFilter,setCatFilter]=useState('all');
+  const [categories,setCategories]=useState([]);
+  const {result:ai,loading:aiL,run:runAI}=useAI('pricing-advice');
+
+  const load=()=>{
+    api('GET','/products').then(setRows).catch(()=>{});
+    api('GET','/products/meta/categories').then(setCategories).catch(()=>{});
+  };
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await api('POST','/products',form);setModal(false);setForm({vatRate:5,unit:'pcs'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function saveEdit(){
+    try{await api('PUT',`/products/${form.id}`,form);setEditModal(false);load();}
+    catch(e){alert(e.message);}
+  }
+  async function deleteProduct(id,name){
+    if(!window.confirm(`Deactivate "${name}"?`))return;
+    try{await api('DELETE',`/products/${id}`);load();}catch(e){alert(e.message);}
+  }
+  async function openDetail(prod){
+    setSelected(prod);setDetailModal(true);
+    api('GET',`/products/${prod.id}/movements`).then(setMovements).catch(()=>setMovements([]));
+  }
+
+  const filtered=rows.filter(r=>{
+    const ms=!search||r.name.toLowerCase().includes(search.toLowerCase())||r.code.toLowerCase().includes(search.toLowerCase());
+    const mc=catFilter==='all'||r.category===catFilter;
+    return ms&&mc;
+  });
+
+  const lowStock=rows.filter(r=>r.stock<=r.minStock);
+  const totalCostValue=rows.reduce((s,r)=>s+(r.stock||0)*(r.costPrice||0),0);
+  const totalSellValue=rows.reduce((s,r)=>s+(r.stock||0)*(r.sellPrice||0),0);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const UNITS=['pcs','kg','ltr','box','ream','set','pair','mtr','ton','bag','roll','sqm'];
+
+  return(<div>
+    {lowStock.length>0&&<div className="alert alert-yellow">⚠ {lowStock.length} product(s) at or below minimum stock level</div>}
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))'}}>
+      <div className="stat"><div className="label">Total Products</div><div className="value">{rows.length}</div></div>
+      <div className="stat"><div className="label">Low Stock</div><div className="value" style={{color:'#dc2626'}}>{lowStock.length}</div></div>
+      <div className="stat"><div className="label">Categories</div><div className="value" style={{color:'#7c3aed'}}>{categories.length}</div></div>
+      <div className="stat"><div className="label">Cost Value</div><div className="value" style={{color:'#0f766e',fontSize:14}}>{aed(totalCostValue)}</div></div>
+      <div className="stat"><div className="label">Sell Value</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(totalSellValue)}</div></div>
+      <div className="stat"><div className="label">Potential Profit</div><div className="value" style={{color:'#2563eb',fontSize:14}}>{aed(totalSellValue-totalCostValue)}</div></div>
+    </div>
+
+    <div className="toolbar" style={{flexWrap:'wrap'}}>
+      <button className="btn btn-primary" onClick={()=>{setForm({vatRate:5,unit:'pcs'});setModal(true);}}>+ Add Product</button>
+      <ImportButton type="products" label="Products" onDone={()=>load()}/>
+      <input placeholder="Search products..." value={search} onChange={e=>setSearch(e.target.value)} style={{width:200}}/>
+      <select value={catFilter} onChange={e=>setCatFilter(e.target.value)} style={{width:150}}>
+        <option value="all">All Categories</option>
+        {categories.map(c=><option key={c} value={c}>{c}</option>)}
+      </select>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({products:rows.length,lowStock:lowStock.length})} disabled={aiL}>AI Analysis {aiL&&<Spinner/>}</button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Cost</th><th>Sell Price</th><th>Margin</th><th>VAT</th><th>Stock</th><th>Min</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{filtered.map(r=>{
+        const margin=r.sellPrice>0?((r.sellPrice-r.costPrice)/r.sellPrice*100).toFixed(1):0;
+        return<tr key={r.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.code}</td>
+          <td style={{fontWeight:600,cursor:'pointer'}} onClick={()=>openDetail(r)}>{r.name}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{r.category||'—'}</td>
+          <td>{aed(r.costPrice)}</td>
+          <td style={{fontWeight:600}}>{aed(r.sellPrice)}</td>
+          <td style={{color:margin>30?'#16a34a':margin>15?'#d97706':'#dc2626',fontWeight:600}}>{margin}%</td>
+          <td style={{fontSize:12}}>{r.vatRate}%</td>
+          <td style={{color:r.stock<=r.minStock?'#dc2626':'#16a34a',fontWeight:700}}>{r.stock} {r.unit}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{r.minStock}</td>
+          <td>{r.stock<=r.minStock?<span className="badge badge-red">Low</span>:<span className="badge badge-green">OK</span>}</td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>openDetail(r)}>History</button>
+              <button className="btn btn-sm btn-ghost" onClick={()=>{setForm({...r});setEditModal(true);}}>Edit</button>
+              <button className="btn btn-sm btn-danger" onClick={()=>deleteProduct(r.id,r.name)}>Del</button>
+            </div>
+          </td>
+        </tr>;
+      })}
+      {filtered.length===0&&<tr><td colSpan={11} className="empty">No products found</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* Add Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:580}}><h2>Add Product</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Product Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Code (auto if blank)</label><input value={form.code||''} onChange={e=>setForm({...form,code:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <input list="cats" value={form.category||''} onChange={e=>setForm({...form,category:e.target.value})}/>
+            <datalist id="cats">{categories.map(c=><option key={c} value={c}/>)}</datalist>
+          </div>
+          <div className="form-group"><label>Unit</label>
+            <select value={form.unit||'pcs'} onChange={e=>setForm({...form,unit:e.target.value})}>
+              {UNITS.map(u=><option key={u} value={u}>{u}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Cost Price (AED)</label><input type="number" value={form.costPrice||''} onChange={e=>setForm({...form,costPrice:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Sell Price (AED)</label><input type="number" value={form.sellPrice||''} onChange={e=>setForm({...form,sellPrice:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>VAT %</label><input type="number" value={form.vatRate||5} onChange={e=>setForm({...form,vatRate:parseFloat(e.target.value)||5})}/></div>
+          <div className="form-group"><label>Opening Stock</label><input type="number" value={form.stock||''} onChange={e=>setForm({...form,stock:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Min Stock Level</label><input type="number" value={form.minStock||''} onChange={e=>setForm({...form,minStock:parseFloat(e.target.value)||0})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Product</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Edit Modal */}
+    {editModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setEditModal(false)}>
+      <div className="modal" style={{maxWidth:580}}><h2>Edit Product</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Product Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Code</label><input value={form.code||''} disabled style={{background:'#f8fafc'}}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <input list="cats2" value={form.category||''} onChange={e=>setForm({...form,category:e.target.value})}/>
+            <datalist id="cats2">{categories.map(c=><option key={c} value={c}/>)}</datalist>
+          </div>
+          <div className="form-group"><label>Unit</label>
+            <select value={form.unit||'pcs'} onChange={e=>setForm({...form,unit:e.target.value})}>
+              {UNITS.map(u=><option key={u} value={u}>{u}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Cost Price (AED)</label><input type="number" value={form.costPrice||''} onChange={e=>setForm({...form,costPrice:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Sell Price (AED)</label><input type="number" value={form.sellPrice||''} onChange={e=>setForm({...form,sellPrice:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>VAT %</label><input type="number" value={form.vatRate||5} onChange={e=>setForm({...form,vatRate:parseFloat(e.target.value)||5})}/></div>
+          <div className="form-group"><label>Min Stock Level</label><input type="number" value={form.minStock||''} onChange={e=>setForm({...form,minStock:parseFloat(e.target.value)||0})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={saveEdit}>Save Changes</button>
+          <button className="btn btn-ghost" onClick={()=>setEditModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Detail / Movement History Modal */}
+    {detailModal&&selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setDetailModal(false)}>
+      <div className="modal" style={{maxWidth:620}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+          <div>
+            <h2 style={{marginBottom:4}}>{selected.name}</h2>
+            <div style={{fontSize:12,color:'#64748b'}}>{selected.code} · {selected.category} · {selected.unit}</div>
+          </div>
+          <div style={{textAlign:'right'}}>
+            <div style={{fontSize:20,fontWeight:700,color:selected.stock<=selected.minStock?'#dc2626':'#16a34a'}}>{selected.stock} {selected.unit}</div>
+            <div style={{fontSize:11,color:'#94a3b8'}}>Current Stock</div>
+          </div>
+        </div>
+        <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)',marginBottom:16}}>
+          <div className="stat"><div className="label">Cost</div><div className="value" style={{fontSize:14}}>{aed(selected.costPrice)}</div></div>
+          <div className="stat"><div className="label">Sell Price</div><div className="value" style={{fontSize:14}}>{aed(selected.sellPrice)}</div></div>
+          <div className="stat"><div className="label">Margin</div><div className="value" style={{fontSize:14,color:'#16a34a'}}>{selected.sellPrice>0?((selected.sellPrice-selected.costPrice)/selected.sellPrice*100).toFixed(1):0}%</div></div>
+          <div className="stat"><div className="label">Stock Value</div><div className="value" style={{fontSize:13}}>{aed(selected.stock*selected.costPrice)}</div></div>
+        </div>
+        <h3 style={{marginBottom:10}}>Stock Movement History</h3>
+        {movements.length===0?<div style={{color:'#94a3b8',fontSize:13,padding:'16px 0'}}>No movements recorded yet</div>:
+        <div style={{maxHeight:240,overflowY:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}>
+          <thead><tr style={{background:'#f8fafc'}}>
+            <th style={{padding:'8px 10px',fontSize:11,color:'#94a3b8',textAlign:'left'}}>Date</th>
+            <th style={{padding:'8px 10px',fontSize:11,color:'#94a3b8',textAlign:'left'}}>Type</th>
+            <th style={{padding:'8px 10px',fontSize:11,color:'#94a3b8',textAlign:'right'}}>Qty</th>
+            <th style={{padding:'8px 10px',fontSize:11,color:'#94a3b8',textAlign:'right'}}>Balance</th>
+            <th style={{padding:'8px 10px',fontSize:11,color:'#94a3b8',textAlign:'left'}}>Reference</th>
+          </tr></thead>
+          <tbody>{movements.map(m=>(
+            <tr key={m.id} style={{borderBottom:'1px solid #f1f5f9'}}>
+              <td style={{padding:'7px 10px',fontSize:12}}>{new Date(m.createdAt).toLocaleDateString('en-AE')}</td>
+              <td style={{padding:'7px 10px'}}><span className={`badge badge-${m.type==='in'||m.type==='grn'?'green':m.type==='out'?'red':'blue'}`} style={{fontSize:10}}>{m.type}</span></td>
+              <td style={{padding:'7px 10px',textAlign:'right',fontWeight:600,color:m.qty>=0?'#16a34a':'#dc2626'}}>{m.qty>=0?'+':''}{m.qty}</td>
+              <td style={{padding:'7px 10px',textAlign:'right',fontFamily:'monospace',fontSize:12}}>{m.balance}</td>
+              <td style={{padding:'7px 10px',fontSize:11,color:'#64748b'}}>{m.reference||'—'}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>}
+        <button className="btn btn-ghost" style={{marginTop:16}} onClick={()=>setDetailModal(false)}>Close</button>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Enhanced Suppliers with Edit, Performance, Price Comparison ───────────────
+function SuppliersEnhanced(){
+  const [rows,setRows]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [editModal,setEditModal]=useState(false);
+  const [perfModal,setPerfModal]=useState(false);
+  const [compareModal,setCompareModal]=useState(false);
+  const [form,setForm]=useState({});
+  const [perf,setPerf]=useState(null);
+  const [compareItems,setCompareItems]=useState([{item:'',suppPrices:[]}]);
+  const {result:ai,loading:aiL,run:runAI}=useAI('supplier-analysis');
+
+  const load=()=>api('GET','/suppliers').then(setRows).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await api('POST','/suppliers',form);setModal(false);setForm({});load();}
+    catch(e){alert(e.message);}
+  }
+  async function saveEdit(){
+    try{await api('PUT',`/suppliers/${form.id}`,form);setEditModal(false);load();}
+    catch(e){alert(e.message);}
+  }
+  async function deleteSupp(id,name){
+    if(!window.confirm(`Deactivate "${name}"?`))return;
+    try{await api('DELETE',`/suppliers/${id}`);load();}catch(e){alert(e.message);}
+  }
+  async function openPerf(supp){
+    setPerf(null);setPerfModal(true);
+    api('GET',`/suppliers/${supp.id}/performance`).then(setPerf).catch(()=>{});
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const totalBalance=rows.reduce((s,r)=>s+(r.balance||0),0);
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Suppliers</div><div className="value">{rows.length}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#16a34a'}}>{rows.filter(r=>r.active).length}</div></div>
+      <div className="stat"><div className="label">Total Payable</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(totalBalance)}</div></div>
+      <div className="stat"><div className="label">UAE Suppliers</div><div className="value" style={{color:'#2563eb'}}>{rows.filter(r=>r.country==='UAE').length}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({});setModal(true);}}>+ Add Supplier</button>
+      <ImportButton type="suppliers" label="Suppliers" onDone={()=>load()}/>
+      <button className="btn btn-ghost" onClick={()=>setCompareModal(true)}>📊 Price Comparison</button>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({suppliers:rows.length})} disabled={aiL}>AI Analysis {aiL&&<Spinner/>}</button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Name</th><th>Phone</th><th>Email</th><th>City</th><th>TRN</th><th>Balance</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=><tr key={r.id}>
+        <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.code}</td>
+        <td style={{fontWeight:600}}>{r.name}</td>
+        <td style={{fontSize:12}}>{r.phone||'—'}</td>
+        <td style={{fontSize:12,color:'#64748b'}}>{r.email||'—'}</td>
+        <td style={{fontSize:12}}>{r.city||'—'}</td>
+        <td style={{fontSize:11,color:'#64748b'}}>{r.trn||'—'}</td>
+        <td style={{fontWeight:600,color:r.balance>0?'#dc2626':'#94a3b8'}}>{aed(r.balance)}</td>
+        <td>
+          <div style={{display:'flex',gap:4}}>
+            <button className="btn btn-sm btn-ghost" onClick={()=>openPerf(r)}>Performance</button>
+            <button className="btn btn-sm btn-ghost" onClick={()=>{setForm({...r});setEditModal(true);}}>Edit</button>
+            <button className="btn btn-sm btn-danger" onClick={()=>deleteSupp(r.id,r.name)}>Del</button>
+          </div>
+        </td>
+      </tr>)}
+      {rows.length===0&&<tr><td colSpan={8} className="empty">No suppliers yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* Add Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:520}}><h2>Add Supplier</h2>
+        <div className="form-grid">
+          {[['name','Supplier Name *'],['phone','Phone'],['email','Email'],['address','Address'],['city','City'],['country','Country'],['trn','TRN / VAT Number'],['notes','Notes']].map(([k,l])=>(
+            <div className="form-group" key={k}><label>{l}</label><input value={form[k]||''} onChange={e=>setForm({...form,[k]:e.target.value})}/></div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Edit Modal */}
+    {editModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setEditModal(false)}>
+      <div className="modal" style={{maxWidth:520}}><h2>Edit Supplier</h2>
+        <div className="form-grid">
+          {[['name','Supplier Name *'],['phone','Phone'],['email','Email'],['address','Address'],['city','City'],['country','Country'],['trn','TRN / VAT Number'],['notes','Notes']].map(([k,l])=>(
+            <div className="form-group" key={k}><label>{l}</label><input value={form[k]||''} onChange={e=>setForm({...form,[k]:e.target.value})}/></div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={saveEdit}>Save Changes</button>
+          <button className="btn btn-ghost" onClick={()=>setEditModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Performance Modal */}
+    {perfModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setPerfModal(false)}>
+      <div className="modal" style={{maxWidth:620}}>
+        {!perf?<div className="empty"><Spinner/> Loading...</div>:<>
+          <h2 style={{marginBottom:4}}>{perf.supplier?.name}</h2>
+          <div style={{fontSize:12,color:'#64748b',marginBottom:16}}>{perf.supplier?.city} · {perf.supplier?.phone}</div>
+          <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)',marginBottom:16}}>
+            <div className="stat"><div className="label">Total Billed</div><div className="value" style={{color:'#2563eb',fontSize:14}}>{aed(perf.totalBilled)}</div></div>
+            <div className="stat"><div className="label">Total Paid</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(perf.totalPaid)}</div></div>
+            <div className="stat"><div className="label">Outstanding</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(perf.outstanding)}</div></div>
+          </div>
+          <h3 style={{marginBottom:8}}>Recent Bills</h3>
+          {perf.bills.length===0?<div style={{color:'#94a3b8',fontSize:13}}>No bills yet</div>:
+          <div className="table-wrap"><table>
+            <thead><tr><th>Number</th><th>Date</th><th>Total</th><th>Paid</th><th>Status</th></tr></thead>
+            <tbody>{perf.bills.map(b=><tr key={b.id}>
+              <td style={{color:'#14B8A6',fontSize:12}}>{b.number}</td>
+              <td style={{fontSize:12}}>{b.date?new Date(b.date).toLocaleDateString('en-AE'):''}</td>
+              <td>{aed(b.total)}</td>
+              <td style={{color:'#16a34a'}}>{aed(b.paid)}</td>
+              <td><span className={`badge badge-${b.status==='paid'?'green':b.status==='partial'?'yellow':'red'}`}>{b.status}</span></td>
+            </tr>)}</tbody>
+          </table></div>}
+        </>}
+        <button className="btn btn-ghost" style={{marginTop:16}} onClick={()=>setPerfModal(false)}>Close</button>
+      </div>
+    </div>}
+
+    {/* Price Comparison Modal */}
+    {compareModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setCompareModal(false)}>
+      <div className="modal" style={{maxWidth:700}}>
+        <h2>Supplier Price Comparison</h2>
+        <div className="alert alert-blue">Compare prices from different suppliers for the same item to find the best deal.</div>
+        {compareItems.map((item,i)=>(
+          <div key={i} style={{border:'1px solid #e2e8f0',borderRadius:8,padding:14,marginBottom:12}}>
+            <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}>
+              <input placeholder="Item/Product name" value={item.item} style={{flex:1}}
+                onChange={e=>{const n=[...compareItems];n[i]={...n[i],item:e.target.value};setCompareItems(n);}}/>
+              {compareItems.length>1&&<button className="btn btn-sm btn-danger" onClick={()=>setCompareItems(compareItems.filter((_,j)=>j!==i))}>×</button>}
+            </div>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(180px,1fr))',gap:8}}>
+              {rows.slice(0,6).map(supp=>(
+                <div key={supp.id} style={{display:'flex',gap:6,alignItems:'center'}}>
+                  <span style={{fontSize:12,color:'#475569',flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{supp.name}</span>
+                  <input type="number" placeholder="Price" style={{width:80,fontSize:12,padding:'4px 8px'}}
+                    onChange={e=>{
+                      const n=[...compareItems];
+                      const prices=n[i].suppPrices||[];
+                      const idx=prices.findIndex(p=>p.suppId===supp.id);
+                      if(idx>=0)prices[idx].price=parseFloat(e.target.value)||0;
+                      else prices.push({suppId:supp.id,suppName:supp.name,price:parseFloat(e.target.value)||0});
+                      n[i]={...n[i],suppPrices:prices};setCompareItems(n);
+                    }}/>
+                </div>
+              ))}
+            </div>
+            {item.suppPrices&&item.suppPrices.length>1&&(()=>{
+              const sorted=[...item.suppPrices].filter(p=>p.price>0).sort((a,b)=>a.price-b.price);
+              const best=sorted[0];
+              if(!best)return null;
+              return<div style={{marginTop:10,padding:'8px 12px',background:'#f0fdf4',borderRadius:6,fontSize:13}}>
+                🏆 Best price: <strong>{best.suppName}</strong> at <strong style={{color:'#16a34a'}}>AED {best.price}</strong>
+                {sorted[1]&&<span style={{color:'#64748b'}}> — saves AED {(sorted[1].price-best.price).toFixed(2)} vs next cheapest</span>}
+              </div>;
+            })()}
+          </div>
+        ))}
+        <div style={{display:'flex',gap:8,marginTop:4}}>
+          <button className="btn btn-ghost" onClick={()=>setCompareItems([...compareItems,{item:'',suppPrices:[]}])}>+ Add Item</button>
+          <button className="btn btn-ghost" onClick={()=>setCompareModal(false)}>Close</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Enhanced LPO / Purchase Orders ────────────────────────────────────────────
+function LPOEnhanced(){
+  const [rows,setRows]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [viewModal,setViewModal]=useState(false);
+  const [selected,setSelected]=useState(null);
+  const [suppliers,setSuppliers]=useState([]);
+  const [products,setProducts]=useState([]);
+  const [form,setForm]=useState({items:[{description:'',qty:1,unitPrice:0,vatRate:5}],status:'draft'});
+
+  const load=()=>{
+    api('GET','/lpo').then(setRows).catch(()=>{});
+    api('GET','/suppliers').then(setSuppliers).catch(()=>{});
+    api('GET','/products').then(setProducts).catch(()=>{});
+  };
+  useEffect(()=>{load();},[]);
+
+  function calcTotals(items){
+    const subtotal=items.reduce((s,i)=>s+(i.qty||0)*(i.unitPrice||0),0);
+    const vatAmount=items.reduce((s,i)=>s+(i.qty||0)*(i.unitPrice||0)*(i.vatRate||5)/100,0);
+    return{subtotal,vatAmount,total:subtotal+vatAmount};
+  }
+  function updateItem(i,k,v){
+    const items=[...form.items];items[i]={...items[i],[k]:v};
+    const totals=calcTotals(items);
+    setForm({...form,items,...totals});
+  }
+  function addItem(){setForm({...form,items:[...form.items,{description:'',qty:1,unitPrice:0,vatRate:5}]});}
+  function removeItem(i){const items=form.items.filter((_,j)=>j!==i);setForm({...form,items,...calcTotals(items)});}
+
+  async function save(){
+    try{
+      const totals=calcTotals(form.items);
+      await api('POST','/lpo',{...form,...totals});
+      setModal(false);setForm({items:[{description:'',qty:1,unitPrice:0,vatRate:5}],status:'draft'});load();
+    }catch(e){alert(e.message);}
+  }
+  async function approve(id){
+    try{await api('PATCH',`/lpo/${id}/approve`);load();alert('LPO Approved!');}
+    catch(e){alert(e.message);}
+  }
+  async function receive(id){
+    if(!window.confirm('Mark as received? This will update stock levels.'))return;
+    try{await api('POST',`/lpo/${id}/receive`);load();alert('Goods received and stock updated!');}
+    catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const statusColor={draft:'gray',approved:'blue',sent:'yellow',partial:'orange',received:'green',cancelled:'red'};
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total LPOs</div><div className="value">{rows.length}</div></div>
+      <div className="stat"><div className="label">Pending Approval</div><div className="value" style={{color:'#d97706'}}>{rows.filter(r=>r.status==='draft').length}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#2563eb'}}>{rows.filter(r=>r.status==='approved').length}</div></div>
+      <div className="stat"><div className="label">Received</div><div className="value" style={{color:'#16a34a'}}>{rows.filter(r=>r.status==='received').length}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({items:[{description:'',qty:1,unitPrice:0,vatRate:5}],status:'draft'});setModal(true);}}>+ New Purchase Order</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>LPO Number</th><th>Supplier</th><th>Date</th><th>Delivery</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.number}</td>
+          <td style={{fontWeight:500}}>{r.supplier||'—'}</td>
+          <td style={{fontSize:12}}>{r.date?new Date(r.date).toLocaleDateString('en-AE'):''}</td>
+          <td style={{fontSize:12,color:r.deliveryDate&&new Date(r.deliveryDate)<new Date()?'#dc2626':'#64748b'}}>{r.deliveryDate?new Date(r.deliveryDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td style={{fontWeight:600}}>{aed(r.total)}</td>
+          <td><span className={`badge badge-${statusColor[r.status]||'gray'}`}>{r.status}</span></td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>{setSelected(r);setViewModal(true);}}>View</button>
+              {r.status==='draft'&&<button className="btn btn-sm btn-primary" onClick={()=>approve(r.id)}>Approve</button>}
+              {r.status==='approved'&&<button className="btn btn-sm btn-primary" onClick={()=>receive(r.id)}>Receive Goods</button>}
+            </div>
+          </td>
+        </tr>
+      ))}
+      {rows.length===0&&<tr><td colSpan={7} className="empty">No purchase orders yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* New LPO Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:700}}>
+        <h2>New Purchase Order</h2>
+        <div className="form-grid" style={{marginBottom:16}}>
+          <div className="form-group"><label>Supplier</label>
+            <select value={form.supplier||''} onChange={e=>setForm({...form,supplier:e.target.value})}>
+              <option value="">Select supplier...</option>
+              {suppliers.map(s=><option key={s.id} value={s.name}>{s.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Expected Delivery</label><input type="date" value={form.deliveryDate||''} onChange={e=>setForm({...form,deliveryDate:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><input value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/></div>
+        </div>
+
+        {/* Line items */}
+        <div style={{marginBottom:8}}>
+          {form.items.map((item,i)=>(
+            <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'flex-end'}}>
+              <div className="form-group" style={{flex:2}}>
+                {i===0&&<label>Description / Product</label>}
+                <input list={`prods${i}`} value={item.description||''} onChange={e=>updateItem(i,'description',e.target.value)} placeholder="Item description"/>
+                <datalist id={`prods${i}`}>{products.map(p=><option key={p.id} value={p.name}/>)}</datalist>
+              </div>
+              <div className="form-group" style={{width:70}}>
+                {i===0&&<label>Qty</label>}
+                <input type="number" value={item.qty||1} onChange={e=>updateItem(i,'qty',parseFloat(e.target.value)||0)}/>
+              </div>
+              <div className="form-group" style={{width:110}}>
+                {i===0&&<label>Unit Price</label>}
+                <input type="number" value={item.unitPrice||''} onChange={e=>updateItem(i,'unitPrice',parseFloat(e.target.value)||0)} placeholder="0.00"/>
+              </div>
+              <div className="form-group" style={{width:65}}>
+                {i===0&&<label>VAT%</label>}
+                <input type="number" value={item.vatRate||5} onChange={e=>updateItem(i,'vatRate',parseFloat(e.target.value)||0)}/>
+              </div>
+              <div style={{width:80,textAlign:'right',paddingBottom:4,fontSize:13,fontWeight:600,color:'#16a34a'}}>
+                {aed((item.qty||0)*(item.unitPrice||0))}
+              </div>
+              {form.items.length>1&&<button className="btn btn-sm btn-danger" style={{flexShrink:0}} onClick={()=>removeItem(i)}>×</button>}
+            </div>
+          ))}
+          <button className="btn btn-ghost btn-sm" onClick={addItem}>+ Add Line</button>
+        </div>
+
+        <div style={{display:'flex',justifyContent:'flex-end',padding:'12px 0',borderTop:'1px solid #f1f5f9'}}>
+          <div style={{width:260}}>
+            <div style={{display:'flex',justifyContent:'space-between',padding:'4px 0',fontSize:13}}><span style={{color:'#64748b'}}>Subtotal</span><span>{aed(form.subtotal||0)}</span></div>
+            <div style={{display:'flex',justifyContent:'space-between',padding:'4px 0',fontSize:13}}><span style={{color:'#64748b'}}>VAT</span><span>{aed(form.vatAmount||0)}</span></div>
+            <div style={{display:'flex',justifyContent:'space-between',padding:'8px 0',fontWeight:700,fontSize:15,borderTop:'2px solid #1e293b',marginTop:4}}><span>Total</span><span style={{color:'#14B8A6'}}>{aed(form.total||0)}</span></div>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          <button className="btn btn-primary" onClick={save}>Create PO</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* View LPO Modal */}
+    {viewModal&&selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setViewModal(false)}>
+      <div className="modal" style={{maxWidth:620}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:16}}>
+          <div><h2 style={{marginBottom:4}}>Purchase Order</h2><div style={{color:'#14B8A6',fontWeight:700}}>{selected.number}</div></div>
+          <span className={`badge badge-${statusColor[selected.status]||'gray'}`} style={{fontSize:13,padding:'6px 12px'}}>{selected.status}</span>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:16}}>
+          <div><div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Supplier</div><div style={{fontWeight:600}}>{selected.supplier||'—'}</div></div>
+          <div><div style={{fontSize:11,color:'#94a3b8',marginBottom:2}}>Expected Delivery</div><div>{selected.deliveryDate?new Date(selected.deliveryDate).toLocaleDateString('en-AE'):'—'}</div></div>
+        </div>
+        <table style={{width:'100%',borderCollapse:'collapse',marginBottom:16}}>
+          <thead><tr style={{background:'#f8fafc'}}><th style={{padding:'8px 12px',textAlign:'left',fontSize:12}}>Item</th><th style={{padding:'8px 12px',textAlign:'right',fontSize:12}}>Qty</th><th style={{padding:'8px 12px',textAlign:'right',fontSize:12}}>Price</th><th style={{padding:'8px 12px',textAlign:'right',fontSize:12}}>Total</th></tr></thead>
+          <tbody>{(JSON.parse(selected.items||'[]')).map((it,i)=>(
+            <tr key={i} style={{borderBottom:'1px solid #f1f5f9'}}>
+              <td style={{padding:'8px 12px',fontSize:13}}>{it.description}</td>
+              <td style={{padding:'8px 12px',textAlign:'right',fontSize:13}}>{it.qty}</td>
+              <td style={{padding:'8px 12px',textAlign:'right',fontSize:13}}>{aed(it.unitPrice)}</td>
+              <td style={{padding:'8px 12px',textAlign:'right',fontWeight:600,fontSize:13}}>{aed(it.qty*it.unitPrice)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+        <div style={{display:'flex',justifyContent:'flex-end'}}>
+          <div style={{width:240}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'4px 0'}}><span style={{color:'#64748b'}}>Subtotal</span><span>{aed(selected.subtotal)}</span></div>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'4px 0'}}><span style={{color:'#64748b'}}>VAT</span><span>{aed(selected.vatAmount)}</span></div>
+            <div style={{display:'flex',justifyContent:'space-between',fontWeight:700,fontSize:15,borderTop:'2px solid #1e293b',padding:'8px 0',marginTop:4}}><span>Total</span><span style={{color:'#14B8A6'}}>{aed(selected.total)}</span></div>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:8}}>
+          {selected.status==='draft'&&<button className="btn btn-primary" onClick={()=>{approve(selected.id);setViewModal(false);}}>Approve PO</button>}
+          {selected.status==='approved'&&<button className="btn btn-primary" onClick={()=>{receive(selected.id);setViewModal(false);}}>Receive Goods</button>}
+          <button className="btn btn-ghost" onClick={()=>window.print()}>🖨 Print</button>
+          <button className="btn btn-ghost" onClick={()=>setViewModal(false)}>Close</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Inventory Dashboard ────────────────────────────────────────────────────────
+function InventoryDashboard(){
+  const [products,setProducts]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{api('GET','/products').then(p=>{setProducts(p);setLoading(false);}).catch(()=>setLoading(false));},[]);
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const lowStock=products.filter(p=>p.stock<=p.minStock&&p.stock>0);
+  const outOfStock=products.filter(p=>p.stock===0);
+  const overstock=products.filter(p=>p.minStock>0&&p.stock>=p.minStock*3);
+  const categories=[...new Set(products.map(p=>p.category).filter(Boolean))];
+
+  const byCategory=categories.map(cat=>{
+    const prods=products.filter(p=>p.category===cat);
+    return{cat,count:prods.length,value:prods.reduce((s,p)=>s+(p.stock||0)*(p.costPrice||0),0)};
+  }).sort((a,b)=>b.value-a.value);
+  const maxCatVal=Math.max(...byCategory.map(c=>c.value),1);
+
+  if(loading)return<div className="empty"><Spinner/> Loading...</div>;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))'}}>
+      <div className="stat"><div className="label">Total Products</div><div className="value">{products.length}</div></div>
+      <div className="stat"><div className="label">Out of Stock</div><div className="value" style={{color:'#dc2626'}}>{outOfStock.length}</div></div>
+      <div className="stat"><div className="label">Low Stock</div><div className="value" style={{color:'#d97706'}}>{lowStock.length}</div></div>
+      <div className="stat"><div className="label">Overstock</div><div className="value" style={{color:'#7c3aed'}}>{overstock.length}</div></div>
+      <div className="stat"><div className="label">Total Cost Value</div><div className="value" style={{color:'#0f766e',fontSize:13}}>{aed(products.reduce((s,p)=>s+(p.stock||0)*(p.costPrice||0),0))}</div></div>
+      <div className="stat"><div className="label">Total Sell Value</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(products.reduce((s,p)=>s+(p.stock||0)*(p.sellPrice||0),0))}</div></div>
+    </div>
+
+    {outOfStock.length>0&&<div className="alert alert-red">🚨 {outOfStock.length} product(s) OUT OF STOCK: {outOfStock.slice(0,5).map(p=>p.name).join(', ')}{outOfStock.length>5?` +${outOfStock.length-5} more`:''}</div>}
+    {lowStock.length>0&&<div className="alert alert-yellow">⚠ {lowStock.length} product(s) LOW STOCK — consider reordering</div>}
+
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3>Stock by Category</h3>
+        {byCategory.slice(0,8).map(c=>(
+          <div key={c.cat} style={{marginBottom:10}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:3}}>
+              <span style={{fontWeight:500}}>{c.cat}</span>
+              <span style={{color:'#64748b'}}>{c.count} products · {aed(c.value)}</span>
+            </div>
+            <div style={{height:6,background:'#f1f5f9',borderRadius:3}}>
+              <div style={{width:`${(c.value/maxCatVal)*100}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+            </div>
+          </div>
+        ))}
+        {byCategory.length===0&&<div style={{color:'#94a3b8',fontSize:13}}>No categories set</div>}
+      </div>
+
+      <div className="card">
+        <h3>Critical Stock Alerts</h3>
+        {[...outOfStock,...lowStock].slice(0,8).map(p=>(
+          <div key={p.id} className="stat-mini">
+            <div>
+              <div style={{fontSize:13,fontWeight:500}}>{p.name}</div>
+              <div style={{fontSize:11,color:'#94a3b8'}}>{p.category||'—'} · Min: {p.minStock} {p.unit}</div>
+            </div>
+            <span className={`badge badge-${p.stock===0?'red':'yellow'}`}>{p.stock===0?'Out':p.stock+' '+p.unit}</span>
+          </div>
+        ))}
+        {outOfStock.length===0&&lowStock.length===0&&<div style={{color:'#16a34a',fontSize:13}}>✅ All stock levels are OK</div>}
+      </div>
+    </div>
+  </div>);
+}
+
 const NAV=[
   {section:'Main'},
   {id:'dashboard',      label:'Dashboard',           icon:'📊',C:Dashboard},
@@ -6960,13 +7630,15 @@ const NAV=[
   {id:'crm-advanced',   label:'Campaigns & Support', icon:'📢',C:CRMAdvanced},
   {id:'crm-lifecycle',  label:'CLV & Loyalty',       icon:'💎',C:CRMLifecycle},
   {section:'Purchasing'},
-  {id:'suppliers',      label:'Suppliers',           icon:'🏭',C:Suppliers},
+  {id:'suppliers',      label:'Suppliers',           icon:'🏭',C:SuppliersEnhanced},
+  {id:'lpo',            label:'Purchase Orders',     icon:'📋',C:LPOEnhanced},
   {id:'auto-po',        label:'Auto Purchase Order', icon:'🛒',C:AutoPurchaseOrder},
   {id:'finance-adv',    label:'Finance Advanced',    icon:'💱',C:FinanceAdvanced},
   {id:'invoice-ocr',    label:'Invoice OCR (AI)',    icon:'🔍',C:InvoiceOCR},
   {id:'recurring',      label:'Recurring Expenses',  icon:'🔁',C:RecurringExpenses},
   {section:'Inventory'},
-  {id:'products',       label:'Products',            icon:'📦',C:Products},
+  {id:'inv-dashboard',  label:'Inventory Overview',  icon:'📊',C:InventoryDashboard},
+  {id:'products',       label:'Products',            icon:'📦',C:ProductsEnhanced},
   {id:'inventory',      label:'Inventory Mgmt',      icon:'🔄',C:InventoryModule},
   {id:'inv-advanced',   label:'Advanced Inventory',  icon:'🔬',C:InventoryAdvanced},
   {id:'cycle-count',    label:'Cycle Count',         icon:'📋',C:CycleCount},
@@ -7002,27 +7674,6 @@ const NAV=[
   {id:'settings',       label:'Settings',            icon:'SYS',C:CompanySettings},
 ];
 export default function App(){
-    const params=new URLSearchParams(window.location.search);
-    const imp=params.get('impersonate');
-    const co=params.get('company');
-    if(imp){
-      // Decode token to get user info
-      try {
-        const payload=JSON.parse(atob(imp.split('.')[1]));
-        localStorage.setItem('erp_token',imp);
-        localStorage.setItem('erp_modules',JSON.stringify(['*']));
-        if(payload.companyName&&payload.companySlug){
-          localStorage.setItem('erp_company',JSON.stringify({name:payload.companyName,slug:payload.companySlug,plan:'enterprise'}));
-        }
-        window.history.replaceState({},'','/');
-        window.location.reload();
-      } catch(e){
-        localStorage.setItem('erp_token',imp);
-        window.history.replaceState({},'','/');
-        window.location.reload();
-      }
-    }
-  },[]);
   const [sidebarOpen,setSidebarOpen]=useState(false);
   // Validate stored token on startup
   useEffect(()=>{

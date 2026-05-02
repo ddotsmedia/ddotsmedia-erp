@@ -33,3 +33,55 @@ router.put('/:id', auth, async (req,res) => {
   } catch(e){res.status(400).json({error:e.message});}
 });
 module.exports = router;
+
+// ── Product Edit ──────────────────────────────────────────────────────────────
+router.put('/:id', auth, async (req, res) => {
+  try {
+    const { name, description, category, unit, costPrice, sellPrice, vatRate, stock, minStock } = req.body;
+    await req.db.$executeRawUnsafe(
+      `UPDATE Product SET name=?,description=?,category=?,unit=?,costPrice=?,sellPrice=?,vatRate=?,stock=?,minStock=?,updatedAt=datetime('now') WHERE id=?`,
+      name, description||null, category||null, unit||'pcs',
+      costPrice||0, sellPrice||0, vatRate||5, stock||0, minStock||0, req.params.id
+    );
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Product Delete ────────────────────────────────────────────────────────────
+router.delete('/:id', auth, async (req, res) => {
+  try {
+    await req.db.$executeRawUnsafe(`UPDATE Product SET active=0 WHERE id=?`, req.params.id);
+    res.json({ ok: true });
+  } catch(e) { res.status(400).json({ error: e.message }); }
+});
+
+// ── Product Price History ──────────────────────────────────────────────────────
+router.get('/:id/history', auth, async (req, res) => {
+  try {
+    await req.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS ProductPriceHistory (
+      id TEXT PRIMARY KEY, productId TEXT, costPrice REAL, sellPrice REAL,
+      changedBy TEXT, changedAt TEXT DEFAULT (datetime('now')), notes TEXT
+    )`);
+    const rows = await req.db.$queryRawUnsafe(`SELECT * FROM ProductPriceHistory WHERE productId=? ORDER BY changedAt DESC LIMIT 20`, req.params.id);
+    res.json(rows);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Categories list ───────────────────────────────────────────────────────────
+router.get('/meta/categories', auth, async (req, res) => {
+  const rows = await req.db.$queryRawUnsafe(`SELECT DISTINCT category FROM Product WHERE category IS NOT NULL ORDER BY category`);
+  res.json(rows.map(r => r.category));
+});
+
+// ── Stock movement history ─────────────────────────────────────────────────────
+router.get('/:id/movements', auth, async (req, res) => {
+  try {
+    await req.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS StockMovement (
+      id TEXT PRIMARY KEY, productId TEXT NOT NULL, type TEXT NOT NULL,
+      qty REAL NOT NULL, balance REAL, reference TEXT, notes TEXT,
+      createdAt TEXT DEFAULT (datetime('now'))
+    )`);
+    const rows = await req.db.$queryRawUnsafe(`SELECT * FROM StockMovement WHERE productId=? ORDER BY createdAt DESC LIMIT 50`, req.params.id);
+    res.json(rows);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
