@@ -7,3 +7,9 @@ databases/
 dist/
 *.zip
 *.log
+.env*
+.vps-config
+*.db-journal
+*.db-wal
+uploads/
+backups/

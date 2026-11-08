@@ -1,0 +1,36 @@
+name: Deploy (manual)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" 'bash -s' <<'EOF'
+          set -euo pipefail
+          cd /opt/ddotsmedia-erp
+          git fetch origin main
+          git merge --ff-only origin/main
+          npm ci --omit=dev
+          (cd client && npm ci && npm run build)
+          pm2 reload ecosystem.config.js --only ddots-erp --update-env
+          pm2 reload ecosystem.config.js --only ddots-admin --update-env
+          for port in 5050 5051; do
+            ok=0
+            for i in $(seq 1 10); do
+              if curl -fsS "http://127.0.0.1:$port" > /dev/null; then ok=1; break; fi
+              sleep 3
+            done
+            [ "$ok" = 1 ] || { echo "port $port not healthy"; exit 1; }
+          done
+          EOF
