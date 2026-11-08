@@ -6,21 +6,65 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_DIR: /opt/ddotsmedia-erp
     steps:
-      - name: Deploy over SSH
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      - name: Set up SSH
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Dry run and guard (no changes made)
+        run: |
+          RSYNC_FILTERS=(
+            --exclude='.env*' --exclude='.vps-config' --exclude='databases/' --exclude='uploads/'
+            --exclude='backups/' --exclude='node_modules/' --exclude='client/build/'
+            --exclude='*.db' --exclude='*.db-journal' --exclude='*.db-wal' --exclude='*.log'
+            --exclude='.git/'
+            --include='src/' --include='src/***'
+            --include='client/' --include='client/src/' --include='client/src/***'
+            --include='client/public/' --include='client/public/***'
+            --include='client/package.json' --include='client/package-lock.json'
+            --include='admin-portal/' --include='admin-portal/***'
+            --include='prisma/' --include='prisma/***'
+            --include='package.json' --include='package-lock.json'
+            --include='ecosystem.config.js'
+            --exclude='*'
+          )
+          LIST=$(rsync -azn --out-format='%n' -e "ssh -i ~/.ssh/id_deploy" "${RSYNC_FILTERS[@]}" ./ "$VPS_USER@$VPS_HOST:$VPS_DIR/")
+          echo "$LIST"
+          if echo "$LIST" | grep -qE '(^|/)\.env|(^|/)databases/|(^|/)uploads/|(^|/)\.vps-config'; then
+            echo "Guard failed: protected path would be transferred"; exit 1
+          fi
+
+      - name: Sync files (copy only, no --delete)
+        run: |
+          rsync -az --no-perms --no-owner --no-group --omit-dir-times \
+            -e "ssh -i ~/.ssh/id_deploy" \
+            --exclude='.env*' --exclude='.vps-config' --exclude='databases/' --exclude='uploads/' \
+            --exclude='backups/' --exclude='node_modules/' --exclude='client/build/' \
+            --exclude='*.db' --exclude='*.db-journal' --exclude='*.db-wal' --exclude='*.log' \
+            --exclude='.git/' \
+            --include='src/' --include='src/***' \
+            --include='client/' --include='client/src/' --include='client/src/***' \
+            --include='client/public/' --include='client/public/***' \
+            --include='client/package.json' --include='client/package-lock.json' \
+            --include='admin-portal/' --include='admin-portal/***' \
+            --include='prisma/' --include='prisma/***' \
+            --include='package.json' --include='package-lock.json' \
+            --include='ecosystem.config.js' \
+            --exclude='*' \
+            ./ "$VPS_USER@$VPS_HOST:$VPS_DIR/"
+
+      - name: Build and reload on VPS, then health check
+        run: |
           ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" 'bash -s' <<'EOF'
           set -euo pipefail
           cd /opt/ddotsmedia-erp
-          git fetch origin main
-          git merge --ff-only origin/main
           npm ci --omit=dev
           (cd client && npm ci && npm run build)
           pm2 reload ecosystem.config.js --only ddots-erp --update-env
@@ -31,6 +75,10 @@ jobs:
               if curl -fsS "http://127.0.0.1:$port" > /dev/null; then ok=1; break; fi
               sleep 3
             done
-            [ "$ok" = 1 ] || { echo "port $port not healthy"; exit 1; }
+            if [ "$ok" != 1 ]; then
+              echo "port $port not healthy"
+              pm2 logs ddots-erp --lines 30 --nostream || true
+              exit 1
+            fi
           done
           EOF
