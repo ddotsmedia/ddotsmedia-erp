@@ -1,4 +1,5 @@
 require('dotenv').config();
+if (!process.env.JWT_SECRET) { console.error('JWT_SECRET missing'); process.exit(1); }
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -9,6 +10,7 @@ const rateLimit = require('express-rate-limit');
 const { initMasterDB } = require('./services/multidb');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5050;
 
 app.use(helmet({ contentSecurityPolicy: false }));
@@ -16,7 +18,7 @@ app.use(cors({ origin: '*' }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
-app.use(rateLimit({ windowMs: 15*60*1000, max: 500 }));
+app.use(rateLimit({ windowMs: 15*60*1000, max: 2000 }));
 
 app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/companies',  require('./routes/companies'));
@@ -86,7 +88,7 @@ async function start() {
     await db.$executeRawUnsafe(`INSERT INTO SuperAdmin (id,name,email,password) VALUES (?,?,?,?)`, uuid(),'Super Admin','superadmin@ddotsmedia.com',hash);
     console.log('✅ Super Admin: superadmin@ddotsmedia.com / SuperAdmin@123');
   }
-  const HOST = process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
+  const HOST = '0.0.0.0';
   app.listen(PORT, HOST, () => {
     console.log(`✅ DdotsMedia ERP → http://${HOST}:${PORT}`);
     if (process.env.NODE_ENV === 'production') console.log('   Running in PRODUCTION mode');

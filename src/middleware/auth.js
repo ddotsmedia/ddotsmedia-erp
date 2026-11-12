@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { getCompanyDB } = require('../services/multidb');
-const SECRET = process.env.JWT_SECRET || 'ddotsmedia-erp-secret-2026';
+const SECRET = process.env.JWT_SECRET;
 
 module.exports = function auth(req, res, next) {
   const header = req.headers['authorization'];

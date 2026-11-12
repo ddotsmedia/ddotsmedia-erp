@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 
 const API = window.location.port === '5051' ? '' : (window.location.port === '3001' ? 'http://localhost:5051' : '');
-const ERP_URL = window.location.protocol + '//' + window.location.hostname + ':5050';
+const ERP_URL = window.location.protocol + '//' + window.location.hostname.replace('admin.','') ;
 
 const css = `
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
@@ -457,7 +457,7 @@ function ModulePicker({ modules, onChange }) {
 
 function CompanyForm({ slug, onSaved }) {
   const isEdit=!!slug;
-  const [form,setForm]=useState({plan:'business',modules:PLAN_MODULES.business,adminPassword:'Admin@1234'});
+  const [form,setForm]=useState({plan:'business',modules:PLAN_MODULES.business,adminPassword:''});
   const [loading,setLoading]=useState(false);
   const [err,setErr]=useState('');
 
@@ -485,7 +485,11 @@ function CompanyForm({ slug, onSaved }) {
         <div className="card">
           <h3>Company Details</h3>
           <div className="form-grid">
-            <div className="form-group"><label>Company Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+            <div className="form-group"><label>Company Name *</label><input value={form.name||''} onChange={e=>{
+              const name=e.target.value;
+              const slug=name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+              setForm({...form,name:name,slug:slug});
+            }}/></div>
             <div className="form-group"><label>Slug/ID * (no spaces)</label><input value={form.slug||''} onChange={e=>setForm({...form,slug:e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,'-')})} disabled={isEdit}/></div>
             <div className="form-group"><label>Email</label><input type="email" value={form.email||''} onChange={e=>setForm({...form,email:e.target.value})}/></div>
             <div className="form-group"><label>Phone</label><input value={form.phone||''} onChange={e=>setForm({...form,phone:e.target.value})}/></div>

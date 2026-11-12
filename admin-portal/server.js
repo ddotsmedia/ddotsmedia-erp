@@ -36,7 +36,7 @@ if (fs.existsSync(path.join(adminBuild, 'index.html'))) {
   `));
 }
 
-const HOST = process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
+const HOST = '0.0.0.0';
 app.listen(PORT, HOST, () => {
   console.log(`✅ Admin Portal → http://127.0.0.1:${PORT}`);
 });

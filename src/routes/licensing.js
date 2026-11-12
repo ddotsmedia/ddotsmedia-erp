@@ -3,7 +3,7 @@ const { getMasterDB } = require('../services/multidb');
 const { generateLicenseKey, signLicense, verifyLicense, getPlanFeatures, PLAN_FEATURES } = require('../services/licensing');
 const jwt = require('jsonwebtoken');
 const { v4: uuid } = require('uuid');
-const SECRET = process.env.JWT_SECRET || 'ddotsmedia-erp-secret-2026';
+const SECRET = process.env.JWT_SECRET;
 
 // ── Super admin auth ───────────────────────────────────────────────────────────
 function saAuth(req, res, next) {
