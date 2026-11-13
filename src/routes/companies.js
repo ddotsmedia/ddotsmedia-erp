@@ -3,7 +3,7 @@ const { getMasterDB, initCompanyDB, getCompanyDB } = require('../services/multid
 const bcrypt = require('bcryptjs');
 const { v4: uuid } = require('uuid');
 const jwt = require('jsonwebtoken');
-const SECRET = process.env.JWT_SECRET || 'ddotsmedia-erp-secret-2026';
+const SECRET = process.env.JWT_SECRET;
 
 // ── Super Admin Auth ──────────────────────────────────────────────────────────
 function superAdminAuth(req, res, next) {

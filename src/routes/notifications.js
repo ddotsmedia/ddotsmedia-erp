@@ -36,7 +36,7 @@ router.post('/mark-read/:id', auth, async (req, res) => {
 });
 
 // Auto-generate notifications based on business rules
-router.get('/auto-check', auth, async (req, res) => {
+router.all('/auto-check', auth, async (req, res) => {
   try {
     await ensureTables(req.db);
     const db = req.db;

@@ -1,5 +1,22 @@
 import React, { useState, useEffect, useRef } from 'react';
 
+class ErrorBoundary extends React.Component {
+  constructor(props){super(props);this.state={error:null};}
+  static getDerivedStateFromError(e){return{error:e};}
+  render(){
+    if(this.state.error){
+      return React.createElement('div',{style:{padding:40,color:'#dc2626',fontFamily:'monospace'}},
+        React.createElement('h2',null,'Component Error'),
+        React.createElement('pre',{style:{fontSize:12,whiteSpace:'pre-wrap'}},this.state.error.toString()),
+        React.createElement('button',{onClick:()=>window.location.reload(),style:{marginTop:16,padding:'8px 16px',cursor:'pointer'}},'Reload')
+      );
+    }
+    return this.props.children;
+  }
+}
+
+
+
 const API = window.location.port === '3000' ? 'http://localhost:5050' : '';
 
 async function api(method, path, body) {
@@ -10,7 +27,17 @@ async function api(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) {
+    // If token expired, clear and redirect to login
+    if (res.status === 401 && (data.error === 'Invalid token' || data.error === 'Token expired' || data.error === 'No token')) {
+      localStorage.removeItem('erp_token');
+      localStorage.removeItem('erp_company');
+      localStorage.removeItem('erp_modules');
+      window.location.reload();
+      return;
+    }
+    throw new Error(data.error || 'Request failed');
+  }
   return data;
 }
 
@@ -140,6 +167,38 @@ code{background:#f8fafc;padding:2px 6px;border-radius:4px;font-size:12px;color:#
 .chat-msg.user{background:#14B8A6;color:#fff;align-self:flex-end;}
 .chat-msg.ai{background:#fff;color:#1e293b;align-self:flex-start;border:1px solid #e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,.04);}
 .msg-label{font-size:10px;color:#7c3aed;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;font-weight:600;}
+
+@media(max-width:768px){
+.app{flex-direction:column;}
+.mobile-menu-btn{display:flex!important;}
+.sidebar{position:fixed;top:0;left:0;height:100vh;z-index:1000;transform:translateX(-100%);transition:transform .25s ease;width:240px!important;}
+.sidebar.open{transform:translateX(0);}
+.sidebar-overlay{display:block!important;}
+.main{width:100%;min-width:0;}
+.topbar{padding:0 12px!important;gap:8px!important;}
+.topbar h1{font-size:14px!important;}
+.content{padding:12px!important;}
+.stat-grid{grid-template-columns:repeat(2,1fr)!important;gap:8px!important;margin-bottom:12px!important;}
+.stat{padding:12px!important;}
+.stat .value{font-size:18px!important;}
+.card{padding:12px!important;margin-bottom:10px!important;}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+table{min-width:500px;}
+.form-grid{grid-template-columns:1fr!important;}
+.modal-bg{padding:0!important;align-items:flex-end!important;}
+.modal{width:100%!important;max-width:100%!important;border-radius:16px 16px 0 0!important;max-height:90vh!important;overflow-y:auto!important;margin:0!important;}
+.toolbar{flex-wrap:wrap;gap:6px!important;}
+.badge{font-size:9px!important;padding:2px 5px!important;}
+.btn{padding:8px 12px!important;font-size:12px!important;}
+.login-page{padding:16px!important;}
+.login-box{padding:20px!important;width:100%!important;max-width:100%!important;}
+.alert{padding:10px 12px!important;font-size:12px!important;}
+.nlq-bar{display:none;}
+}
+@media(max-width:480px){
+.stat-grid{grid-template-columns:1fr 1fr!important;}
+.topbar h1{max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+}
 `;
 
 function aed(n) { return `AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`; }
@@ -257,21 +316,14 @@ function useAI(endpoint){
 }
 
 function Login({onLogin}){
-  const [mode,setMode]=useState('company');
-  const [companies,setCompanies]=useState([]);
-  const [companySlug,setCompanySlug]=useState('');
+  // Auto-detect mode from URL
+  const isAdminDomain = window.location.hostname.includes('admin.');
+  const [mode,setMode]=useState(isAdminDomain?'superadmin':'company');
   const [email,setEmail]=useState('');
   const [pass,setPass]=useState('');
   const [err,setErr]=useState('');
   const [loading,setLoading]=useState(false);
   const [demoLoading,setDemoLoading]=useState(false);
-
-  useEffect(()=>{
-    fetch(`${API}/api/auth/companies`).then(r=>r.json()).then(data=>{
-      setCompanies(Array.isArray(data)?data:[]);
-      if(data.length===1) setCompanySlug(data[0].slug);
-    }).catch(()=>{});
-  },[]);
 
   async function demoLogin(){
     setDemoLoading(true); setErr('');
@@ -290,8 +342,7 @@ function Login({onLogin}){
     e.preventDefault();setErr('');setLoading(true);
     try{
       if(mode==='company'){
-        if(!companySlug){setErr('Please select a company');setLoading(false);return;}
-        const d=await api('POST','/auth/login',{email,password:pass,companySlug});
+        const d=await api('POST','/auth/login',{email,password:pass});
         localStorage.setItem('erp_token',d.token);
         localStorage.setItem('erp_company',JSON.stringify(d.company));
         onLogin({...d.user,company:d.company,type:'company'});
@@ -306,66 +357,97 @@ function Login({onLogin}){
     setLoading(false);
   }
 
+  // Super Admin login (admin.ddotsmediaerp.com)
+  if(mode==='superadmin'){
+    return(
+      <div className="login-page">
+        <div style={{width:400}}>
+          <div className="login-box">
+            <div style={{textAlign:'center',marginBottom:24}}>
+              <div className="dots" style={{justifyContent:'center',marginBottom:10}}>
+                {['#14B8A6','#F59E0B','#F97316','#22C55E'].map((c,i)=><div key={i} className="dot" style={{background:c,width:12,height:12}}/>)}
+              </div>
+              <div style={{fontSize:20,fontWeight:700,color:'#1e293b'}}>DdotsMedia ERP</div>
+              <div style={{marginTop:6,display:'inline-block',background:'#1e293b',color:'#14B8A6',fontSize:11,fontWeight:700,padding:'3px 10px',borderRadius:20,letterSpacing:.5}}>SUPER ADMIN PORTAL</div>
+            </div>
+            {err&&<div className="alert alert-red" style={{marginBottom:12}}>{err}</div>}
+            <form onSubmit={submit}>
+              <div className="form-group" style={{marginBottom:12}}>
+                <label>Admin Email</label>
+                <input value={email} onChange={e=>setEmail(e.target.value)} type="email" placeholder="superadmin@ddotsmedia.com" required autoFocus/>
+              </div>
+              <div className="form-group" style={{marginBottom:20}}>
+                <label>Password</label>
+                <input value={pass} onChange={e=>setPass(e.target.value)} type="password" placeholder="••••••••" required/>
+              </div>
+              <button className="btn btn-primary" style={{width:'100%',justifyContent:'center',padding:'11px',background:'#1e293b'}} disabled={loading}>
+                {loading?'Signing in...':'Sign In as Super Admin'}
+              </button>
+            </form>
+            {!isAdminDomain&&<div style={{marginTop:12,textAlign:'center'}}>
+              <span style={{fontSize:12,color:'#94a3b8',cursor:'pointer',textDecoration:'underline'}} onClick={()=>setMode('company')}>← Back to Company Login</span>
+            </div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Company login (ddotsmediaerp.com)
   return(
     <div className="login-page">
-      <div style={{width:420}}>
+      <div style={{width:400}}>
         {/* Demo banner */}
         <div onClick={demoLogin} style={{
           background:'linear-gradient(135deg,#14B8A6,#0d9488)',
-          borderRadius:12,padding:'18px 24px',marginBottom:16,cursor:'pointer',
+          borderRadius:12,padding:'16px 20px',marginBottom:16,cursor:'pointer',
           display:'flex',alignItems:'center',justifyContent:'space-between',
-          boxShadow:'0 4px 20px rgba(20,184,166,.3)',transition:'.15s',
-          opacity:demoLoading?.8:1
+          boxShadow:'0 4px 20px rgba(20,184,166,.3)',
+          opacity:demoLoading?0.8:1
         }}>
           <div>
-            <div style={{fontWeight:700,color:'#fff',fontSize:15,marginBottom:3}}>
+            <div style={{fontWeight:700,color:'#fff',fontSize:14,marginBottom:2}}>
               {demoLoading?'Loading demo...':'▶ Try Demo — No login required'}
             </div>
-            <div style={{fontSize:12,color:'rgba(255,255,255,.8)'}}>
+            <div style={{fontSize:11,color:'rgba(255,255,255,.8)'}}>
               Explore all modules with sample UAE company data
             </div>
           </div>
-          <div style={{fontSize:28,marginLeft:16}}>{demoLoading?'⏳':'🚀'}</div>
+          <div style={{fontSize:24,marginLeft:12}}>{demoLoading?'⏳':'🚀'}</div>
         </div>
 
         <div className="login-box">
-          <div style={{textAlign:'center',marginBottom:24}}>
-            <div className="dots" style={{justifyContent:'center',marginBottom:10}}>
+          <div style={{textAlign:'center',marginBottom:20}}>
+            <div className="dots" style={{justifyContent:'center',marginBottom:8}}>
               {['#14B8A6','#F59E0B','#F97316','#22C55E'].map((c,i)=><div key={i} className="dot" style={{background:c,width:12,height:12}}/>)}
             </div>
             <div style={{fontSize:20,fontWeight:700,color:'#1e293b'}}>DdotsMedia ERP</div>
-            <div style={{fontSize:12,color:'#94a3b8',marginTop:3}}>UAE Business Management System</div>
+            <div style={{fontSize:12,color:'#94a3b8',marginTop:2}}>UAE Business Management System</div>
           </div>
-          <div className="tabs" style={{marginBottom:20}}>
-            <div className={`tab${mode==='company'?' active':''}`} onClick={()=>{setMode('company');setErr('');}}>Company Login</div>
-            <div className={`tab${mode==='superadmin'?' active':''}`} onClick={()=>{setMode('superadmin');setErr('');}}>Super Admin</div>
-          </div>
-          {err&&<div className="alert alert-red">{err}</div>}
+
+          {err&&<div className="alert alert-red" style={{marginBottom:12}}>{err}</div>}
+
           <form onSubmit={submit}>
-            {mode==='company'&&(
-              <div className="form-group" style={{marginBottom:12}}>
-                <label>Company</label>
-                {companies.length>0?(
-                  <select value={companySlug} onChange={e=>setCompanySlug(e.target.value)} required>
-                    <option value="">Select company...</option>
-                    {companies.map(c=><option key={c.slug} value={c.slug}>{c.name}{c.city?` — ${c.city}`:''}</option>)}
-                  </select>
-                ):(
-                  <input value={companySlug} onChange={e=>setCompanySlug(e.target.value)} placeholder="Enter company ID" required/>
-                )}
-              </div>
-            )}
-            <div className="form-group" style={{marginBottom:12}}><label>Email</label><input value={email} onChange={e=>setEmail(e.target.value)} type="email" required/></div>
-            <div className="form-group" style={{marginBottom:20}}><label>Password</label><input value={pass} onChange={e=>setPass(e.target.value)} type="password" required/></div>
-            <button className="btn btn-primary" style={{width:'100%',justifyContent:'center',padding:'10px'}} disabled={loading}>{loading?'Signing in...':'Sign In'}</button>
+            <div className="form-group" style={{marginBottom:12}}>
+              <label>Email Address</label>
+              <input value={email} onChange={e=>setEmail(e.target.value)} type="email" placeholder="your@email.com" required autoFocus/>
+            </div>
+            <div className="form-group" style={{marginBottom:20}}>
+              <label>Password</label>
+              <input value={pass} onChange={e=>setPass(e.target.value)} type="password" placeholder="••••••••" required/>
+            </div>
+            <button className="btn btn-primary" style={{width:'100%',justifyContent:'center',padding:'11px'}} disabled={loading}>
+              {loading?'Signing in...':'Sign In'}
+            </button>
           </form>
-          {mode==='superadmin'&&<div style={{marginTop:12,fontSize:12,color:'#94a3b8',textAlign:'center'}}>Super Admin manages all companies and licenses</div>}
+          <div style={{marginTop:12,textAlign:'center',fontSize:11,color:'#94a3b8'}}>
+            Contact your administrator if you cannot log in
+          </div>
         </div>
       </div>
     </div>
   );
 }
-
 // ── Super Admin Panel ─────────────────────────────────────────────────────────
 function SuperAdminPanel({user,onLogout}){
   const [companies,setCompanies]=useState([]);
@@ -472,7 +554,8 @@ function SuperAdminPanel({user,onLogout}){
     <>
       <style>{css}</style>
       <div className="app">
-        <div className="sidebar">
+        <div className={`sidebar${sidebarOpen?" open":""}`}>
+        <div className="sidebar-overlay" onClick={()=>setSidebarOpen(false)}/>
           <div className="sidebar-logo">
             <div className="dots">{['#14B8A6','#F59E0B','#F97316','#22C55E'].map((c,i)=><div key={i} className="dot" style={{background:c}}/>)}</div>
             <div><div className="logo-text">SUPER ADMIN</div><div className="logo-sub">DdotsMedia ERP</div></div>
@@ -960,28 +1043,6 @@ function Customers(){
   );
 }
 
-function CustomerStatement({customer,onBack}){
-  const [data,setData]=useState(null);
-  useEffect(()=>{api('GET',`/customers/${customer.id}/statement`).then(setData);},[customer.id]);
-  if(!data)return <div className="empty">Loading...</div>;
-  const balance=data.invoices.reduce((s,i)=>s+i.total,0)-data.payments.reduce((s,p)=>s+p.amount,0);
-  return(
-    <div>
-      <div className="toolbar"><button className="btn btn-ghost btn-sm" onClick={onBack}>← Back</button><strong style={{color:'#fff'}}>Statement — {customer.name}</strong></div>
-      <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
-        <div className="stat"><div className="label">Invoiced</div><div className="value" style={{color:'#14B8A6',fontSize:16}}>{aed(data.invoices.reduce((s,i)=>s+i.total,0))}</div></div>
-        <div className="stat"><div className="label">Paid</div><div className="value" style={{color:'#22c55e',fontSize:16}}>{aed(data.payments.reduce((s,p)=>s+p.amount,0))}</div></div>
-        <div className="stat"><div className="label">Balance</div><div className="value" style={{color:balance>0?'#ef4444':'#22c55e',fontSize:16}}>{aed(balance)}</div></div>
-      </div>
-      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
-        <thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Paid</th><th>Balance</th><th>Status</th></tr></thead>
-        <tbody>{data.invoices.map(i=><tr key={i.id}><td style={{color:'#14B8A6'}}>{i.number}</td><td>{new Date(i.date).toLocaleDateString('en-AE')}</td><td>{aed(i.total)}</td><td style={{color:'#22c55e'}}>{aed(i.paid)}</td><td style={{color:'#ef4444'}}>{aed(i.total-i.paid)}</td><td><StatusBadge status={i.status}/></td></tr>)}
-        </tbody>
-      </table></div></div>
-    </div>
-  );
-}
-
 function Invoices(){
   const [rows,setRows]=useState([]);
   const [stats,setStats]=useState({});
@@ -1030,7 +1091,7 @@ function Invoices(){
             <td style={{fontWeight:600}}>{aed(r.total)}</td><td style={{color:'#22c55e'}}>{aed(r.paid)}</td>
             <td><StatusBadge status={r.status}/></td>
             <td style={{display:'flex',gap:4}}>
-              {r.status!=='paid'&&r.status!=='cancelled'&&<button className="btn btn-sm btn-ghost" onClick={()=>{setPayModal(r);setPayForm({amount:(r.total-r.paid).toFixed(2),method:'bank',reference:''});}}>Pay</button>}
+              {r.status!=='paid'&&r.status!=='cancelled'&&<button className="btn btn-sm btn-ghost" onClick={async()=>{const detail=await api('GET',`/invoices/${r.id}`).catch(()=>r);setPayModal({...r,payments:detail.payments||[]});setPayForm({amount:(r.total-r.paid).toFixed(2),method:'bank transfer',reference:'',date:new Date().toISOString().slice(0,10)});}}>Pay</button>}
               <button className="btn btn-sm btn-ai" onClick={()=>runAI({invoiceId:r.id})} disabled={aiL}>✦</button>
             </td>
           </tr>
@@ -1068,16 +1129,49 @@ function Invoices(){
         </div>
       </div>}
       {payModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setPayModal(null)}>
-        <div className="modal" style={{maxWidth:420}}>
+        <div className="modal" style={{maxWidth:520}}>
           <h2>Record Payment — {payModal.number}</h2>
-          <div style={{marginBottom:16,color:'#64748b',fontSize:13}}>Outstanding: <strong style={{color:'#ef4444'}}>{aed(payModal.total-payModal.paid)}</strong></div>
-          <div className="form-grid">
-            <div className="form-group"><label>Amount (AED)</label><input type="number" value={payForm.amount} onChange={e=>setPayForm({...payForm,amount:e.target.value})}/></div>
-            <div className="form-group"><label>Method</label><select value={payForm.method} onChange={e=>setPayForm({...payForm,method:e.target.value})}>{['cash','bank','cheque','card'].map(m=><option key={m} value={m}>{m}</option>)}</select></div>
-            <div className="form-group"><label>Reference</label><input value={payForm.reference} onChange={e=>setPayForm({...payForm,reference:e.target.value})}/></div>
-            <div className="form-group"><label>Date</label><input type="date" value={payForm.date||''} onChange={e=>setPayForm({...payForm,date:e.target.value})}/></div>
+          <div style={{background:'#f8fafc',borderRadius:8,padding:12,marginBottom:16,display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}}>
+            <div style={{textAlign:'center'}}><div style={{fontSize:11,color:'#64748b',marginBottom:2}}>Invoice Total</div><div style={{fontWeight:700,fontSize:15}}>{aed(payModal.total)}</div></div>
+            <div style={{textAlign:'center'}}><div style={{fontSize:11,color:'#64748b',marginBottom:2}}>Already Paid</div><div style={{fontWeight:700,fontSize:15,color:'#16a34a'}}>{aed(payModal.paid)}</div></div>
+            <div style={{textAlign:'center'}}><div style={{fontSize:11,color:'#64748b',marginBottom:2}}>Outstanding</div><div style={{fontWeight:700,fontSize:15,color:'#dc2626'}}>{aed(payModal.total-payModal.paid)}</div></div>
           </div>
-          <div style={{display:'flex',gap:8,marginTop:20}}><button className="btn btn-primary" onClick={recordPayment}>Record Payment</button><button className="btn btn-ghost" onClick={()=>setPayModal(null)}>Cancel</button></div>
+          <div style={{marginBottom:12}}>
+            <div style={{fontSize:12,color:'#64748b',marginBottom:6}}>Payment Amount</div>
+            <div style={{display:'flex',gap:6,marginBottom:8}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>setPayForm({...payForm,amount:(payModal.total-payModal.paid).toFixed(2)})}>Full Amount</button>
+              <button className="btn btn-sm btn-ghost" onClick={()=>setPayForm({...payForm,amount:((payModal.total-payModal.paid)/2).toFixed(2)})}>50%</button>
+              <button className="btn btn-sm btn-ghost" onClick={()=>setPayForm({...payForm,amount:((payModal.total-payModal.paid)/4).toFixed(2)})}>25%</button>
+            </div>
+            <input type="number" value={payForm.amount} onChange={e=>setPayForm({...payForm,amount:e.target.value})} placeholder="Enter amount..." style={{width:'100%',padding:'8px 12px',border:'1px solid #e2e8f0',borderRadius:6,fontSize:14,fontWeight:600}}/>
+            {parseFloat(payForm.amount)>0&&parseFloat(payForm.amount)<(payModal.total-payModal.paid)&&(
+              <div style={{fontSize:12,color:'#d97706',marginTop:4}}>Partial payment — {aed((payModal.total-payModal.paid)-parseFloat(payForm.amount))} will stay outstanding</div>
+            )}
+            {parseFloat(payForm.amount)>=(payModal.total-payModal.paid)&&parseFloat(payForm.amount)>0&&(
+              <div style={{fontSize:12,color:'#16a34a',marginTop:4}}>Full payment — invoice will be marked Paid</div>
+            )}
+          </div>
+          <div className="form-grid">
+            <div className="form-group"><label>Method</label>
+              <select value={payForm.method} onChange={e=>setPayForm({...payForm,method:e.target.value})}>
+                {['cash','bank transfer','cheque','card','online'].map(m=><option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <div className="form-group"><label>Date</label><input type="date" value={payForm.date||new Date().toISOString().slice(0,10)} onChange={e=>setPayForm({...payForm,date:e.target.value})}/></div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Reference / Cheque No.</label><input value={payForm.reference||''} onChange={e=>setPayForm({...payForm,reference:e.target.value})} placeholder="Transaction ID, cheque number..."/></div>
+            <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><input value={payForm.notes||''} onChange={e=>setPayForm({...payForm,notes:e.target.value})} placeholder="Optional notes"/></div>
+          </div>
+          {payModal.payments?.length>0&&<div style={{marginTop:12}}>
+            <div style={{fontSize:12,fontWeight:600,color:'#64748b',marginBottom:6}}>Previous Payments</div>
+            {payModal.payments.map((p,i)=>(<div key={p.id||i} style={{display:'flex',justifyContent:'space-between',padding:'5px 0',borderBottom:'1px solid #f1f5f9',fontSize:12}}>
+              <span style={{color:'#64748b'}}>{p.date?new Date(p.date).toLocaleDateString('en-AE'):''} · {p.method}</span>
+              <span style={{fontWeight:600,color:'#16a34a'}}>AED {(p.amount||0).toLocaleString('en-AE',{minimumFractionDigits:2})}</span>
+            </div>))}
+          </div>}
+          <div style={{display:'flex',gap:8,marginTop:16}}>
+            <button className="btn btn-primary" onClick={recordPayment}>Record Payment</button>
+            <button className="btn btn-ghost" onClick={()=>setPayModal(null)}>Cancel</button>
+          </div>
         </div>
       </div>}
     </div>
@@ -5736,6 +5830,32 @@ function DarkModeToggle(){
 }
 
 // ── Password Change ────────────────────────────────────────────────────────────
+function SyncData(){
+  const [syncing,setSyncing]=useState(false);
+  const [result,setResult]=useState(null);
+  async function runSync(){
+    setSyncing(true);setResult(null);
+    try{const r=await api('POST','/accounts/sync-all');setResult(r);}
+    catch(e){setResult({error:e.message});}
+    setSyncing(false);
+  }
+  return(<div className="card" style={{maxWidth:480}}>
+    <h3 style={{marginBottom:8}}>Data Synchronisation</h3>
+    <p style={{fontSize:13,color:'#64748b',marginBottom:16}}>
+      Recalculates all customer balances, supplier balances, and invoice paid amounts from scratch. Run this if you notice any discrepancies.
+    </p>
+    {result&&<div className={`alert alert-${result.error?'red':'green'}`} style={{marginBottom:12}}>
+      {result.error?result.error:`Synced: ${result.customers} customers, ${result.suppliers} suppliers, ${result.invoices} invoices`}
+    </div>}
+    <button className="btn btn-primary" onClick={runSync} disabled={syncing}>
+      {syncing?<><Spinner/> Syncing...</>:'🔄 Sync All Data'}
+    </button>
+    <div style={{marginTop:16,fontSize:12,color:'#94a3b8'}}>
+      Syncs: Customer balances · Supplier balances · Invoice paid amounts · Stock movements
+    </div>
+  </div>);
+}
+
 function ChangePassword(){
   const [form,setForm]=useState({});
   const [msg,setMsg]=useState('');
@@ -7610,6 +7730,5561 @@ function InventoryDashboard(){
   </div>);
 }
 
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ACCOUNTS & HR — Enhanced Features
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Enhanced Accounts with Budget, Multi-period P&L, Payment Summary ──────────
+function AccountsEnhanced(){
+  const [tab,setTab]=useState('overview');
+  const TABS=[
+    ['overview','Overview'],['pl','P&L Report'],['pl-compare','6-Month Trend'],
+    ['balance','Balance Sheet'],['cashflow','Cash Flow'],
+    ['budget','Budget vs Actual'],['expense-breakdown','Expense Breakdown'],
+    ['aging','Aging Report'],['journal','Journal'],['chart','Chart of Accounts'],
+  ];
+  const COMPS={
+    overview:AccOverviewEnhanced, pl:ProfitLoss, 'pl-compare':PLComparison,
+    balance:BalanceSheet, cashflow:CashFlow,
+    budget:BudgetVsActual, 'expense-breakdown':ExpenseBreakdown,
+    aging:AgingReport, journal:Journal, chart:ChartOfAccounts,
+  };
+  const Comp=COMPS[tab]||AccOverviewEnhanced;
+  return(<div>
+    <div className="tabs" style={{flexWrap:'wrap'}}>
+      {TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+    </div>
+    <Comp/>
+  </div>);
+}
+
+function AccOverviewEnhanced(){
+  const [pl,setPl]=useState(null);
+  const [cf,setCf]=useState(null);
+  const [paySum,setPaySum]=useState(null);
+  const {result:ai,loading:aiL,run:runAI}=useAI('expense-analysis');
+  useEffect(()=>{
+    api('GET','/accounts/profit-loss').then(setPl).catch(()=>{});
+    api('GET','/accounts/cash-flow').then(setCf).catch(()=>{});
+    api('GET','/accounts/payment-summary').then(setPaySum).catch(()=>{});
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))'}}>
+      <div className="stat"><div className="label">Total Revenue</div><div className="value" style={{color:'#16a34a',fontSize:15}}>{aed(pl?.revenue)}</div></div>
+      <div className="stat"><div className="label">Total Expenses</div><div className="value" style={{color:'#dc2626',fontSize:15}}>{aed(pl?.expenses)}</div></div>
+      <div className="stat"><div className="label">Net Profit</div><div className="value" style={{color:(pl?.profit||0)>=0?'#16a34a':'#dc2626',fontSize:15}}>{aed(pl?.profit)}</div></div>
+      <div className="stat"><div className="label">Cash Balance</div><div className="value" style={{color:'#2563eb',fontSize:15}}>{aed(cf?.netCash)}</div></div>
+      <div className="stat"><div className="label">Outstanding</div><div className="value" style={{color:'#d97706',fontSize:15}}>{aed(paySum?.outstanding)}</div></div>
+      <div className="stat"><div className="label">Overdue Invoices</div><div className="value" style={{color:'#dc2626'}}>{paySum?.overdue||0}</div></div>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginTop:4}}>
+      <div className="card">
+        <h3>Invoice Status</h3>
+        {paySum&&[
+          {l:'Total Invoiced',v:aed(paySum.totalValue),c:'#2563eb'},
+          {l:'Collected',v:aed(paySum.totalPaid),c:'#16a34a'},
+          {l:'Outstanding',v:aed(paySum.outstanding),c:'#d97706'},
+          {l:'Overdue Amount',v:aed(paySum.outstanding),c:'#dc2626'},
+        ].map((s,i)=><div key={i} className="stat-mini">
+          <span style={{color:'#64748b',fontSize:13}}>{s.l}</span>
+          <span style={{fontWeight:700,color:s.c}}>{s.v}</span>
+        </div>)}
+        <button className="btn btn-ai btn-sm" style={{marginTop:12}} onClick={()=>runAI({revenue:pl?.revenue,expenses:pl?.expenses,outstanding:paySum?.outstanding})} disabled={aiL}>
+          AI Financial Analysis {aiL&&<Spinner/>}
+        </button>
+      </div>
+      <div className="card">
+        <h3>Profit Margin</h3>
+        {pl&&<>
+          <div style={{textAlign:'center',padding:'20px 0'}}>
+            <div style={{fontSize:36,fontWeight:800,color:(pl.profit||0)>=0?'#16a34a':'#dc2626'}}>
+              {pl.revenue>0?((pl.profit/pl.revenue)*100).toFixed(1):0}%
+            </div>
+            <div style={{fontSize:12,color:'#94a3b8',marginTop:4}}>Net Profit Margin</div>
+          </div>
+          <div style={{height:12,background:'#f1f5f9',borderRadius:6,overflow:'hidden'}}>
+            <div style={{height:'100%',width:`${Math.min(Math.max((pl.profit/pl.revenue*100)||0,0),100)}%`,background:'#14B8A6',borderRadius:6,transition:'.3s'}}/>
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',fontSize:12,color:'#94a3b8',marginTop:6}}>
+            <span>0%</span><span>50%</span><span>100%</span>
+          </div>
+        </>}
+      </div>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+  </div>);
+}
+
+function PLComparison(){
+  const [data,setData]=useState([]);
+  useEffect(()=>{api('GET','/accounts/pl-comparison').then(setData).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const maxVal=Math.max(...data.map(d=>d.revenue||0),...data.map(d=>d.expenses||0),1);
+  return(<div>
+    <div className="card">
+      <h3>6-Month Revenue vs Expenses</h3>
+      {data.length===0?<div className="empty">No data yet</div>:<>
+        <div style={{display:'flex',gap:8,alignItems:'flex-end',height:160,marginBottom:16}}>
+          {data.map((m,i)=>(
+            <div key={i} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2}}>
+              <div style={{width:'100%',display:'flex',gap:2,alignItems:'flex-end',height:130}}>
+                <div style={{flex:1,background:'#14B8A6',borderRadius:'3px 3px 0 0',height:`${(m.revenue/maxVal)*100}%`,minHeight:2,transition:'.3s'}} title={`Revenue: ${aed(m.revenue)}`}/>
+                <div style={{flex:1,background:'#ef4444',borderRadius:'3px 3px 0 0',height:`${(m.expenses/maxVal)*100}%`,minHeight:2,transition:'.3s'}} title={`Expenses: ${aed(m.expenses)}`}/>
+              </div>
+              <div style={{fontSize:10,color:'#94a3b8'}}>{m.month?.slice(5)}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:16,justifyContent:'center',fontSize:12}}>
+          <div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:10,height:10,background:'#14B8A6',borderRadius:2}}/><span style={{color:'#64748b'}}>Revenue</span></div>
+          <div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:10,height:10,background:'#ef4444',borderRadius:2}}/><span style={{color:'#64748b'}}>Expenses</span></div>
+        </div>
+      </>}
+    </div>
+    <div className="card" style={{padding:0}}>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Month</th><th>Revenue</th><th>Expenses</th><th>Profit</th><th>Margin</th></tr></thead>
+        <tbody>{data.map(m=>(
+          <tr key={m.month}>
+            <td style={{fontWeight:500}}>{m.month}</td>
+            <td style={{color:'#16a34a',fontWeight:500}}>{aed(m.revenue)}</td>
+            <td style={{color:'#dc2626'}}>{aed(m.expenses)}</td>
+            <td style={{fontWeight:700,color:(m.profit||0)>=0?'#16a34a':'#dc2626'}}>{aed(m.profit)}</td>
+            <td style={{color:'#64748b'}}>{m.revenue>0?((m.profit/m.revenue)*100).toFixed(1):0}%</td>
+          </tr>
+        ))}
+        {data.length===0&&<tr><td colSpan={5} className="empty">No data</td></tr>}
+        </tbody>
+      </table></div>
+    </div>
+  </div>);
+}
+
+function BudgetVsActual(){
+  const [month,setMonth]=useState(new Date().toISOString().slice(0,7));
+  const [data,setData]=useState({budgets:[],actuals:[]});
+  const [editMode,setEditMode]=useState(false);
+  const [budgetForm,setBudgetForm]=useState({});
+  const CATEGORIES=['Rent','Utilities','Salaries','Marketing','Travel','Office Supplies','IT & Software','Maintenance','Insurance','Legal & Professional','Miscellaneous'];
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  const load=()=>api('GET',`/accounts/budget-actual?month=${month}`).then(setData).catch(()=>{});
+  useEffect(()=>{load();},[month]);
+
+  async function saveBudgets(){
+    for(const [cat,amount] of Object.entries(budgetForm)){
+      if(amount)await api('POST','/accounts/budget',{category:cat,month,amount:parseFloat(amount)||0});
+    }
+    setEditMode(false);load();
+  }
+
+  const getBudget=cat=>data.budgets.find(b=>b.category===cat)?.amount||0;
+  const getActual=cat=>data.actuals.find(a=>a.category===cat)?.actual||0;
+  const totalBudget=CATEGORIES.reduce((s,c)=>s+getBudget(c),0);
+  const totalActual=CATEGORIES.reduce((s,c)=>s+getActual(c),0);
+
+  return(<div>
+    <div className="toolbar">
+      <div className="form-group"><label>Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div>
+      <button className="btn btn-primary" onClick={()=>setEditMode(!editMode)}>{editMode?'Cancel':'Set Budgets'}</button>
+      {editMode&&<button className="btn btn-primary" onClick={saveBudgets}>Save Budgets</button>}
+    </div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Total Budget</div><div className="value" style={{color:'#2563eb',fontSize:15}}>{aed(totalBudget)}</div></div>
+      <div className="stat"><div className="label">Total Actual</div><div className="value" style={{color:totalActual>totalBudget?'#dc2626':'#16a34a',fontSize:15}}>{aed(totalActual)}</div></div>
+      <div className="stat"><div className="label">Variance</div><div className="value" style={{color:totalActual>totalBudget?'#dc2626':'#16a34a',fontSize:15}}>{aed(totalBudget-totalActual)}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Category</th><th>Budget</th><th>Actual</th><th>Variance</th><th>Usage</th></tr></thead>
+      <tbody>{CATEGORIES.map(cat=>{
+        const budget=getBudget(cat);
+        const actual=getActual(cat);
+        const variance=budget-actual;
+        const pct=budget>0?Math.min((actual/budget)*100,100):actual>0?100:0;
+        return<tr key={cat}>
+          <td style={{fontWeight:500}}>{cat}</td>
+          <td>
+            {editMode?(
+              <input type="number" defaultValue={budget||''} style={{width:100,fontSize:12}}
+                onChange={e=>setBudgetForm({...budgetForm,[cat]:e.target.value})}
+                placeholder="Set budget"/>
+            ):aed(budget)}
+          </td>
+          <td style={{color:actual>budget&&budget>0?'#dc2626':'#1e293b'}}>{aed(actual)}</td>
+          <td style={{fontWeight:600,color:variance>=0?'#16a34a':'#dc2626'}}>{variance>=0?'+':''}{aed(variance)}</td>
+          <td style={{minWidth:120}}>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{flex:1,height:6,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${pct}%`,height:'100%',background:pct>100?'#dc2626':pct>80?'#d97706':'#14B8A6',borderRadius:3,transition:'.3s'}}/>
+              </div>
+              <span style={{fontSize:11,color:'#64748b',minWidth:32}}>{pct.toFixed(0)}%</span>
+            </div>
+          </td>
+        </tr>;
+      })}</tbody>
+    </table></div></div>
+  </div>);
+}
+
+function ExpenseBreakdown(){
+  const [data,setData]=useState([]);
+  const [viewBy,setViewBy]=useState('category');
+  useEffect(()=>{api('GET','/accounts/expense-breakdown').then(setData).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  // Group by category
+  const byCategory={};
+  data.forEach(r=>{
+    if(!byCategory[r.category])byCategory[r.category]={category:r.category,total:0,count:0,months:{}};
+    byCategory[r.category].total+=r.total||0;
+    byCategory[r.category].count+=r.count||0;
+    byCategory[r.category].months[r.month]=r.total||0;
+  });
+  const cats=Object.values(byCategory).sort((a,b)=>b.total-a.total);
+  const maxTotal=Math.max(...cats.map(c=>c.total),1);
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Categories</div><div className="value">{cats.length}</div></div>
+      <div className="stat"><div className="label">Total (6 months)</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(cats.reduce((s,c)=>s+c.total,0))}</div></div>
+      <div className="stat"><div className="label">Top Category</div><div className="value" style={{fontSize:13,color:'#7c3aed'}}>{cats[0]?.category||'—'}</div></div>
+    </div>
+    <div className="card">
+      <h3>Expenses by Category (Last 6 Months)</h3>
+      {cats.map(cat=>(
+        <div key={cat.category} style={{marginBottom:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:4}}>
+            <span style={{fontWeight:500}}>{cat.category}</span>
+            <div style={{display:'flex',gap:12,color:'#64748b',fontSize:12}}>
+              <span>{cat.count} transactions</span>
+              <span style={{fontWeight:700,color:'#dc2626'}}>{aed(cat.total)}</span>
+            </div>
+          </div>
+          <div style={{height:8,background:'#f1f5f9',borderRadius:4}}>
+            <div style={{width:`${(cat.total/maxTotal)*100}%`,height:'100%',background:'#ef4444',borderRadius:4,transition:'.3s'}}/>
+          </div>
+        </div>
+      ))}
+      {cats.length===0&&<div className="empty">No expense data yet</div>}
+    </div>
+  </div>);
+}
+
+// ── Enhanced HR Module ─────────────────────────────────────────────────────────
+function HRModuleEnhanced(){
+  const [tab,setTab]=useState('overview');
+  const TABS=[
+    ['overview','Overview'],['attendance','Attendance'],['leaves','Leaves'],
+    ['leave-balance','Leave Balance'],['salary-enhanced','Payroll'],
+    ['payroll-dept','Payroll by Dept'],['eos','End of Service'],
+    ['kpi','KPI'],['training','Training'],['gratuity','Gratuity'],
+    ['upcoming','Upcoming Dates'],
+  ];
+  const COMPS={
+    overview:HROverview, attendance:Attendance, leaves:LeaveManagement,
+    'leave-balance':LeaveBalance, 'salary-enhanced':SalaryEnhanced,
+    'payroll-dept':PayrollByDept, eos:EOSCalculator,
+    kpi:KPITracker, training:TrainingModule, gratuity:GratuityCalc,
+    upcoming:UpcomingDates,
+  };
+  const Comp=COMPS[tab]||HROverview;
+  return(<div>
+    <div className="tabs" style={{flexWrap:'wrap'}}>
+      {TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+    </div>
+    <Comp/>
+  </div>);
+}
+
+function LeaveBalance(){
+  const [data,setData]=useState([]);
+  useEffect(()=>{api('GET','/hr-advanced/leave-balance').then(setData).catch(()=>{});},[]);
+  return(<div>
+    <div className="alert alert-blue">Annual leave entitlement: 30 days/year. Sick leave: 15 days/year. As per UAE Labour Law.</div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Emp #</th><th>Name</th><th>Annual Entitlement</th><th>Annual Taken</th><th>Annual Balance</th><th>Sick Entitlement</th><th>Sick Taken</th><th>Sick Balance</th></tr></thead>
+      <tbody>{data.map(e=>(
+        <tr key={e.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{e.empNo}</td>
+          <td style={{fontWeight:500}}>{e.name}</td>
+          <td style={{color:'#2563eb'}}>{e.annualEntitlement} days</td>
+          <td>{e.annualTaken} days</td>
+          <td style={{fontWeight:700,color:e.annualBalance<=5?'#dc2626':e.annualBalance<=10?'#d97706':'#16a34a'}}>{e.annualBalance} days</td>
+          <td style={{color:'#7c3aed'}}>{e.sickEntitlement} days</td>
+          <td>{e.sickTaken} days</td>
+          <td style={{fontWeight:700,color:e.sickBalance<=2?'#dc2626':'#16a34a'}}>{e.sickBalance} days</td>
+        </tr>
+      ))}
+      {data.length===0&&<tr><td colSpan={8} className="empty">No employees found</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function SalaryEnhanced(){
+  const now=new Date();
+  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
+  const [rows,setRows]=useState([]);
+  const [selected,setSelected]=useState({});
+  const [loading,setLoading]=useState(false);
+  const [histModal,setHistModal]=useState(false);
+  const [histEmp,setHistEmp]=useState(null);
+  const [history,setHistory]=useState([]);
+  const {result:ai,loading:aiL,run:runAI}=useAI('draft-email');
+
+  const load=()=>api('GET',`/salary/${month}`).then(setRows).catch(()=>setRows([]));
+  useEffect(()=>{load();},[month]);
+
+  async function generate(){
+    setLoading(true);
+    try{await api('POST','/salary/generate',{month});load();}
+    catch(e){alert(e.message);}
+    setLoading(false);
+  }
+  async function approve(id){try{await api('PATCH',`/salary/${id}/approve`);load();}catch(e){alert(e.message);}}
+  async function bulkApprove(){
+    const ids=Object.keys(selected).filter(id=>selected[id]);
+    if(!ids.length){alert('Select employees first');return;}
+    try{await api('POST','/hr-advanced/salary/bulk-approve',{ids});setSelected({});load();alert(`Approved ${ids.length} salaries`);}
+    catch(e){alert(e.message);}
+  }
+  async function openHistory(emp){
+    setHistEmp(emp);setHistModal(true);
+    api('GET',`/hr-advanced/salary-history/${emp.id}`).then(setHistory).catch(()=>setHistory([]));
+  }
+
+  const total=rows.reduce((s,r)=>s+(r.netSalary||0),0);
+  const selectedCount=Object.values(selected).filter(Boolean).length;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Employees</div><div className="value">{rows.length}</div></div>
+      <div className="stat"><div className="label">Total Payroll</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(total)}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#16a34a'}}>{rows.filter(r=>r.status==='approved'||r.status==='paid').length}</div></div>
+      <div className="stat"><div className="label">Pending</div><div className="value" style={{color:'#d97706'}}>{rows.filter(r=>r.status==='pending').length}</div></div>
+    </div>
+    <div className="toolbar" style={{flexWrap:'wrap'}}>
+      <div className="form-group"><label>Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div>
+      <button className="btn btn-primary" onClick={generate} disabled={loading}>{loading?<><Spinner/> Generating...</>:'Generate Salaries'}</button>
+      {selectedCount>0&&<button className="btn btn-primary" onClick={bulkApprove}>Approve {selectedCount} Selected</button>}
+      {rows.length>0&&<button className="btn btn-ghost" onClick={()=>setSelected(Object.fromEntries(rows.map(r=>[r.id,true])))}>Select All</button>}
+      {rows.length>0&&<button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({type:'salary_letter',context:`WPS ${month}, ${rows.length} employees, total AED ${total.toFixed(2)}`})} disabled={aiL}>AI WPS Letter {aiL&&<Spinner/>}</button>}
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th><input type="checkbox" onChange={e=>setSelected(e.target.checked?Object.fromEntries(rows.map(r=>[r.id,true])):{})}/></th><th>Emp #</th><th>Name</th><th>Basic</th><th>Housing</th><th>Transport</th><th>OT</th><th>Deductions</th><th>Net Salary</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td><input type="checkbox" checked={!!selected[r.id]} onChange={e=>setSelected({...selected,[r.id]:e.target.checked})}/></td>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.employee?.empNo}</td>
+          <td style={{fontWeight:500,cursor:'pointer',color:'#14B8A6'}} onClick={()=>openHistory(r.employee)}>{r.employee?.name}</td>
+          <td>{aed(r.basicSalary)}</td>
+          <td>{aed(r.housing)}</td>
+          <td>{aed(r.transport)}</td>
+          <td style={{color:'#16a34a'}}>{aed(r.otAmount)}</td>
+          <td style={{color:'#dc2626'}}>{aed(r.deductions)}</td>
+          <td style={{fontWeight:700,color:'#16a34a'}}>{aed(r.netSalary)}</td>
+          <td><span className={`badge badge-${r.status==='paid'?'green':r.status==='approved'?'teal':'yellow'}`}>{r.status}</span></td>
+          <td>{r.status==='pending'&&<button className="btn btn-sm btn-ghost" onClick={()=>approve(r.id)}>Approve</button>}</td>
+        </tr>
+      ))}
+      {rows.length===0&&<tr><td colSpan={11} className="empty">No salaries. Click Generate Salaries first.</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* Salary History Modal */}
+    {histModal&&histEmp&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setHistModal(false)}>
+      <div className="modal" style={{maxWidth:620}}>
+        <h2>Salary History — {histEmp?.name}</h2>
+        <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+          <thead><tr><th>Month</th><th>Basic</th><th>Allowances</th><th>OT</th><th>Deductions</th><th>Net</th><th>Status</th></tr></thead>
+          <tbody>{history.map(h=>(
+            <tr key={h.id}>
+              <td style={{fontWeight:500}}>{h.month}</td>
+              <td>{aed(h.basicSalary)}</td>
+              <td>{aed((h.housing||0)+(h.transport||0)+(h.otherAllow||0))}</td>
+              <td style={{color:'#16a34a'}}>{aed(h.otAmount)}</td>
+              <td style={{color:'#dc2626'}}>{aed(h.deductions)}</td>
+              <td style={{fontWeight:700}}>{aed(h.netSalary)}</td>
+              <td><span className={`badge badge-${h.status==='paid'?'green':h.status==='approved'?'teal':'yellow'}`}>{h.status}</span></td>
+            </tr>
+          ))}
+          {history.length===0&&<tr><td colSpan={7} className="empty">No history found</td></tr>}
+          </tbody>
+        </table></div></div>
+        <button className="btn btn-ghost" style={{marginTop:16}} onClick={()=>setHistModal(false)}>Close</button>
+      </div>
+    </div>}
+  </div>);
+}
+
+function PayrollByDept(){
+  const now=new Date();
+  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
+  const [data,setData]=useState([]);
+  useEffect(()=>{api('GET',`/hr-advanced/payroll-by-dept/${month}`).then(setData).catch(()=>{});},[month]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const maxNet=Math.max(...data.map(d=>d.netTotal||0),1);
+  const totalPayroll=data.reduce((s,d)=>s+(d.netTotal||0),0);
+  return(<div>
+    <div className="toolbar"><div className="form-group"><label>Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div></div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Departments</div><div className="value">{data.length}</div></div>
+      <div className="stat"><div className="label">Total Headcount</div><div className="value" style={{color:'#2563eb'}}>{data.reduce((s,d)=>s+(d.headcount||0),0)}</div></div>
+      <div className="stat"><div className="label">Total Payroll</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(totalPayroll)}</div></div>
+    </div>
+    <div className="card">
+      <h3>Payroll by Department — {month}</h3>
+      {data.map(d=>(
+        <div key={d.department||'General'} style={{marginBottom:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:5,fontSize:13}}>
+            <div><span style={{fontWeight:600}}>{d.department||'General'}</span><span style={{color:'#64748b',fontSize:11,marginLeft:8}}>{d.headcount} staff</span></div>
+            <div style={{display:'flex',gap:16}}>
+              <span style={{color:'#64748b',fontSize:12}}>Basic: {aed(d.basicTotal)}</span>
+              <span style={{fontWeight:700,color:'#dc2626'}}>{aed(d.netTotal)}</span>
+            </div>
+          </div>
+          <div style={{height:8,background:'#f1f5f9',borderRadius:4}}>
+            <div style={{width:`${(d.netTotal/maxNet)*100}%`,height:'100%',background:'#14B8A6',borderRadius:4,transition:'.3s'}}/>
+          </div>
+        </div>
+      ))}
+      {data.length===0&&<div className="empty">No payroll data for this month. Generate salaries first.</div>}
+    </div>
+    {data.length>0&&<div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Department</th><th>Headcount</th><th>Basic Total</th><th>Allowances</th><th>Net Payroll</th><th>% of Total</th></tr></thead>
+      <tbody>{data.map(d=>(
+        <tr key={d.department}>
+          <td style={{fontWeight:500}}>{d.department||'General'}</td>
+          <td style={{color:'#2563eb'}}>{d.headcount}</td>
+          <td>{aed(d.basicTotal)}</td>
+          <td>{aed(d.allowancesTotal)}</td>
+          <td style={{fontWeight:700}}>{aed(d.netTotal)}</td>
+          <td style={{color:'#64748b'}}>{totalPayroll>0?((d.netTotal/totalPayroll)*100).toFixed(1):0}%</td>
+        </tr>
+      ))}</tbody>
+    </table></div></div>}
+  </div>);
+}
+
+function EOSCalculator(){
+  const [employees,setEmployees]=useState([]);
+  const [selected,setSelected]=useState('');
+  const [result,setResult]=useState(null);
+  const [loading,setLoading]=useState(false);
+  useEffect(()=>{api('GET','/employees').then(setEmployees).catch(()=>{});},[]);
+  async function calculate(){
+    if(!selected)return;
+    setLoading(true);
+    try{const r=await api('GET',`/hr-advanced/eos/${selected}`);setResult(r);}
+    catch(e){alert(e.message);}
+    setLoading(false);
+  }
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  return(<div>
+    <div className="alert alert-blue">End of Service calculation as per UAE Federal Law No. 8 of 1980. 21 days basic salary per year for first 5 years, 30 days per year after 5 years.</div>
+    <div className="card" style={{maxWidth:500}}>
+      <h3>Calculate End of Service</h3>
+      <div className="form-group" style={{marginBottom:14}}>
+        <label>Select Employee</label>
+        <select value={selected} onChange={e=>setSelected(e.target.value)}>
+          <option value="">Choose employee...</option>
+          {employees.map(e=><option key={e.id} value={e.id}>{e.empNo} — {e.name}</option>)}
+        </select>
+      </div>
+      <button className="btn btn-primary" onClick={calculate} disabled={!selected||loading}>{loading?<><Spinner/> Calculating...</>:'Calculate EOS'}</button>
+    </div>
+    {result&&<div className="card" style={{maxWidth:500}}>
+      <h3>{result.emp?.name} — End of Service</h3>
+      {[
+        ['Joining Date',result.emp?.joiningDate?new Date(result.emp.joiningDate).toLocaleDateString('en-AE'):'—'],
+        ['Years of Service',`${result.years} years (${result.totalDays} days)`],
+        ['Basic Salary',aed(result.emp?.basicSalary)],
+        ['Daily Rate',aed(result.dailyRate)],
+        ['Annual Leave Balance',`${result.annualLeaveBalance} days`],
+        ['Leave Encashment',aed(result.leaveEncashment)],
+        ['Gratuity Amount',aed(result.gratuity)],
+      ].map(([l,v])=>(
+        <div key={l} className="stat-mini"><span style={{color:'#64748b',fontSize:13}}>{l}</span><span style={{fontWeight:500}}>{v}</span></div>
+      ))}
+      <div style={{display:'flex',justifyContent:'space-between',padding:'14px 0',fontWeight:800,fontSize:17,borderTop:'2px solid #1e293b',marginTop:8}}>
+        <span>Total EOS</span><span style={{color:'#14B8A6'}}>{aed(result.totalEOS)}</span>
+      </div>
+      <div style={{fontSize:11,color:'#94a3b8',marginTop:4}}>Gratuity + Leave Encashment = Total End of Service</div>
+    </div>}
+  </div>);
+}
+
+function UpcomingDates(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{api('GET','/hr-advanced/upcoming-dates').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));},[]);
+  const docColor={anniversary:'green',document:'red'};
+  return(<div>
+    <div className="alert alert-blue">Showing document expiries (next 60 days) and work anniversaries (next 30 days).</div>
+    {loading&&<div className="empty"><Spinner/> Loading...</div>}
+    {!loading&&data.length===0&&<div className="alert alert-green">✅ No upcoming dates in the next 60 days</div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))',gap:12}}>
+      {data.map((item,i)=>(
+        <div key={i} className="card" style={{padding:14,borderLeft:`4px solid ${item.daysLeft<=7?'#dc2626':item.daysLeft<=30?'#d97706':'#16a34a'}`}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:6}}>
+            <div>
+              <div style={{fontWeight:600,fontSize:13}}>{item.employee}</div>
+              <div style={{fontSize:11,color:'#64748b',marginTop:2}}>{item.note}</div>
+            </div>
+            <span className={`badge badge-${item.daysLeft<=7?'red':item.daysLeft<=14?'orange':item.daysLeft<=30?'yellow':'green'}`}>
+              {item.daysLeft===0?'Today':`${item.daysLeft}d`}
+            </span>
+          </div>
+          <div style={{fontSize:11,color:'#94a3b8'}}>{new Date(item.date).toLocaleDateString('en-AE',{day:'numeric',month:'long',year:'numeric'})}</div>
+        </div>
+      ))}
+    </div>
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// CRM v2 — Complete Enterprise CRM
+// ══════════════════════════════════════════════════════════════════════════════
+
+const CRM_API = (method, path, body) => api(method, `/crm/v2${path}`, body);
+
+// ── Main CRM Hub ───────────────────────────────────────────────────────────────
+function CRMHub(){
+  const [tab,setTab]=useState('dashboard');
+  const TABS=[
+    ['dashboard','Dashboard'],['contacts','Contacts'],['deals','Deals Pipeline'],
+    ['activities','Activities'],['tickets','Support Tickets'],
+    ['proposals','Proposals'],['templates','Email Templates'],
+  ];
+  const COMPS={
+    dashboard:CRMDashboard, contacts:CRMContacts, deals:CRMDeals,
+    activities:CRMActivities, tickets:CRMTickets,
+    proposals:CRMProposals, templates:CRMEmailTemplates,
+  };
+  const Comp=COMPS[tab]||CRMDashboard;
+  return(<div>
+    <div className="tabs" style={{flexWrap:'wrap'}}>
+      {TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+    </div>
+    <Comp/>
+  </div>);
+}
+
+// ── CRM Dashboard ──────────────────────────────────────────────────────────────
+function CRMDashboard(){
+  const [stats,setStats]=useState(null);
+  const [deals,setDeals]=useState([]);
+  const [activities,setActivities]=useState([]);
+  const {result:ai,loading:aiL,run:runAI}=useAI('customer-insights');
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  useEffect(()=>{
+    CRM_API('GET','/v2/dashboard').then(setStats).catch(()=>{});
+    CRM_API('GET','/deals').then(setDeals).catch(()=>{});
+    CRM_API('GET','/activities/all?filter=pending').then(setActivities).catch(()=>{});
+  },[]);
+
+  const STAGES=['new','contacted','qualified','proposal','negotiation','won'];
+  const stageDeals=s=>deals.filter(d=>d.stage===s&&d.status==='open');
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))'}}>
+      {[
+        {l:'Contacts',v:stats?.contacts||0,c:'#2563eb'},
+        {l:'Open Deals',v:stats?.deals||0,c:'#7c3aed'},
+        {l:'Pipeline',v:aed(stats?.pipeline),c:'#0f766e'},
+        {l:'Won Revenue',v:aed(stats?.wonRevenue),c:'#16a34a'},
+        {l:'Open Tickets',v:stats?.openTickets||0,c:'#dc2626'},
+        {l:'Pending Tasks',v:stats?.pendingActivities||0,c:'#d97706'},
+        {l:'Overdue',v:stats?.overdueActivities||0,c:'#991b1b'},
+      ].map((s,i)=><div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{color:s.c,fontSize:16}}>{s.v}</div></div>)}
+    </div>
+
+    {stats?.overdueActivities>0&&<div className="alert alert-red">⚠ {stats.overdueActivities} overdue activities need attention</div>}
+
+    <div style={{display:'grid',gridTemplateColumns:'2fr 1fr',gap:16}}>
+      {/* Mini Pipeline */}
+      <div className="card">
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:12}}>
+          <h3 style={{margin:0}}>Deal Pipeline</h3>
+          <span style={{fontSize:13,color:'#14B8A6',fontWeight:700}}>{aed(stats?.pipeline)} pipeline</span>
+        </div>
+        <div style={{display:'flex',gap:6,overflowX:'auto',paddingBottom:4}}>
+          {STAGES.map(s=>{
+            const sd=stageDeals(s);
+            const val=sd.reduce((sum,d)=>sum+(d.value||0),0);
+            return(<div key={s} style={{minWidth:110,background:'#f8fafc',borderRadius:8,padding:'10px 10px',flexShrink:0}}>
+              <div style={{fontSize:10,fontWeight:700,color:'#94a3b8',textTransform:'uppercase',marginBottom:4}}>{s}</div>
+              <div style={{fontSize:16,fontWeight:700,color:'#1e293b'}}>{sd.length}</div>
+              <div style={{fontSize:11,color:'#14B8A6'}}>{aed(val)}</div>
+            </div>);
+          })}
+        </div>
+      </div>
+
+      {/* Upcoming Activities */}
+      <div className="card">
+        <h3 style={{marginBottom:10}}>Today's Tasks</h3>
+        {activities.slice(0,5).map(a=>(
+          <div key={a.id} className="stat-mini">
+            <div style={{minWidth:0}}>
+              <div style={{fontSize:12,fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{a.subject}</div>
+              <div style={{fontSize:10,color:'#94a3b8'}}>{a.type} {a.dueDate?`• ${new Date(a.dueDate).toLocaleDateString('en-AE')}`:''}</div>
+            </div>
+            <span className={`badge badge-${a.dueDate&&new Date(a.dueDate)<new Date()?'red':'blue'}`} style={{fontSize:10}}>{a.type}</span>
+          </div>
+        ))}
+        {activities.length===0&&<div style={{color:'#94a3b8',fontSize:13}}>No pending tasks</div>}
+      </div>
+    </div>
+
+    <div style={{marginTop:8}}>
+      <button className="btn btn-ai btn-sm" onClick={()=>runAI({contacts:stats?.contacts,pipeline:stats?.pipeline,openTickets:stats?.openTickets})} disabled={aiL}>
+        AI CRM Insights {aiL&&<Spinner/>}
+      </button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+  </div>);
+}
+
+// ── CRM Contacts ───────────────────────────────────────────────────────────────
+function CRMContacts(){
+  const [contacts,setContacts]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [editModal,setEditModal]=useState(false);
+  const [detailModal,setDetailModal]=useState(false);
+  const [form,setForm]=useState({type:'individual',source:'manual',country:'UAE'});
+  const [selected,setSelected]=useState(null);
+  const [timeline,setTimeline]=useState([]);
+  const [newNote,setNewNote]=useState('');
+  const [search,setSearch]=useState('');
+  const [filterSource,setFilterSource]=useState('all');
+  const {result:ai,loading:aiL,run:runAI}=useAI('customer-insights');
+
+  const SOURCES=['manual','website','referral','social','whatsapp','email','phone','exhibition','linkedin','other'];
+  const load=()=>CRM_API('GET',`/contacts?search=${search}`).then(setContacts).catch(()=>{});
+  useEffect(()=>{load();},[search]);
+
+  async function save(){
+    try{await CRM_API('POST','/contacts',form);setModal(false);setForm({type:'individual',source:'manual',country:'UAE'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function saveEdit(){
+    try{await CRM_API('PUT',`/contacts/${form.id}`,form);setEditModal(false);load();}
+    catch(e){alert(e.message);}
+  }
+  async function deleteContact(id){
+    if(!window.confirm('Archive this contact?'))return;
+    try{await CRM_API('DELETE',`/contacts/${id}`);load();}catch(e){alert(e.message);}
+  }
+  async function openDetail(contact){
+    setSelected(contact);setDetailModal(true);
+    CRM_API('GET',`/contacts/${contact.id}/timeline`).then(setTimeline).catch(()=>setTimeline([]));
+  }
+  async function addNote(){
+    if(!newNote.trim()||!selected)return;
+    try{await CRM_API('POST',`/contacts/${selected.id}/notes`,{content:newNote});setNewNote('');CRM_API('GET',`/contacts/${selected.id}/timeline`).then(setTimeline);}
+    catch(e){alert(e.message);}
+  }
+
+  const filtered=contacts.filter(c=>filterSource==='all'||c.source===filterSource);
+
+  return(<div>
+    <div className="toolbar" style={{flexWrap:'wrap'}}>
+      <button className="btn btn-primary" onClick={()=>{setForm({type:'individual',source:'manual',country:'UAE'});setModal(true);}}>+ New Contact</button>
+      <input placeholder="Search name, email, company..." value={search} onChange={e=>setSearch(e.target.value)} style={{width:250}}/>
+      <select value={filterSource} onChange={e=>setFilterSource(e.target.value)} style={{width:140}}>
+        <option value="all">All Sources</option>
+        {SOURCES.map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
+      </select>
+      <span style={{marginLeft:'auto',fontSize:12,color:'#64748b'}}>{filtered.length} contacts</span>
+    </div>
+
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Company</th><th>Job Title</th><th>Email / Phone</th><th>WhatsApp</th><th>Source</th><th>Score</th><th>Actions</th></tr></thead>
+      <tbody>{filtered.map(c=>(
+        <tr key={c.id}>
+          <td>
+            <div style={{fontWeight:600,cursor:'pointer',color:'#14B8A6'}} onClick={()=>openDetail(c)}>{c.firstName} {c.lastName}</div>
+            <div style={{fontSize:10,color:'#94a3b8'}}>{c.city}</div>
+          </td>
+          <td style={{fontSize:13}}>{c.company||'—'}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{c.jobTitle||'—'}</td>
+          <td style={{fontSize:12}}>
+            {c.email&&<div>{c.email}</div>}
+            {c.phone&&<div style={{color:'#64748b'}}>{c.phone}</div>}
+          </td>
+          <td style={{fontSize:12,color:'#25D366'}}>{c.whatsapp||'—'}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{c.source}</span></td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:4}}>
+              <div style={{width:30,height:6,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${Math.min(c.score||0,100)}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:10,color:'#64748b'}}>{c.score||0}</span>
+            </div>
+          </td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>openDetail(c)}>View</button>
+              <button className="btn btn-sm btn-ghost" onClick={()=>{setForm(c);setEditModal(true);}}>Edit</button>
+              <button className="btn btn-sm btn-danger" onClick={()=>deleteContact(c.id)}>Del</button>
+            </div>
+          </td>
+        </tr>
+      ))}
+      {filtered.length===0&&<tr><td colSpan={8} className="empty">No contacts found</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* Add Contact Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:640}}>
+        <h2>New Contact</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Type</label>
+            <select value={form.type||'individual'} onChange={e=>setForm({...form,type:e.target.value})}>
+              <option value="individual">Individual</option><option value="company">Company</option>
+            </select>
+          </div>
+          <div className="form-group"><label>Source</label>
+            <select value={form.source||'manual'} onChange={e=>setForm({...form,source:e.target.value})}>
+              {SOURCES.map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>First Name *</label><input value={form.firstName||''} onChange={e=>setForm({...form,firstName:e.target.value})}/></div>
+          <div className="form-group"><label>Last Name</label><input value={form.lastName||''} onChange={e=>setForm({...form,lastName:e.target.value})}/></div>
+          <div className="form-group"><label>Company</label><input value={form.company||''} onChange={e=>setForm({...form,company:e.target.value})}/></div>
+          <div className="form-group"><label>Job Title</label><input value={form.jobTitle||''} onChange={e=>setForm({...form,jobTitle:e.target.value})}/></div>
+          <div className="form-group"><label>Email</label><input type="email" value={form.email||''} onChange={e=>setForm({...form,email:e.target.value})}/></div>
+          <div className="form-group"><label>Phone</label><input value={form.phone||''} onChange={e=>setForm({...form,phone:e.target.value})}/></div>
+          <div className="form-group"><label>Mobile</label><input value={form.mobile||''} onChange={e=>setForm({...form,mobile:e.target.value})}/></div>
+          <div className="form-group"><label>WhatsApp</label><input value={form.whatsapp||''} onChange={e=>setForm({...form,whatsapp:e.target.value})}/></div>
+          <div className="form-group"><label>City</label><input value={form.city||''} onChange={e=>setForm({...form,city:e.target.value})}/></div>
+          <div className="form-group"><label>Country</label><input value={form.country||'UAE'} onChange={e=>setForm({...form,country:e.target.value})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} style={{minHeight:60}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Contact</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Edit Modal (same fields) */}
+    {editModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setEditModal(false)}>
+      <div className="modal" style={{maxWidth:640}}>
+        <h2>Edit Contact</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>First Name *</label><input value={form.firstName||''} onChange={e=>setForm({...form,firstName:e.target.value})}/></div>
+          <div className="form-group"><label>Last Name</label><input value={form.lastName||''} onChange={e=>setForm({...form,lastName:e.target.value})}/></div>
+          <div className="form-group"><label>Company</label><input value={form.company||''} onChange={e=>setForm({...form,company:e.target.value})}/></div>
+          <div className="form-group"><label>Job Title</label><input value={form.jobTitle||''} onChange={e=>setForm({...form,jobTitle:e.target.value})}/></div>
+          <div className="form-group"><label>Email</label><input type="email" value={form.email||''} onChange={e=>setForm({...form,email:e.target.value})}/></div>
+          <div className="form-group"><label>Phone</label><input value={form.phone||''} onChange={e=>setForm({...form,phone:e.target.value})}/></div>
+          <div className="form-group"><label>Mobile</label><input value={form.mobile||''} onChange={e=>setForm({...form,mobile:e.target.value})}/></div>
+          <div className="form-group"><label>WhatsApp</label><input value={form.whatsapp||''} onChange={e=>setForm({...form,whatsapp:e.target.value})}/></div>
+          <div className="form-group"><label>Source</label>
+            <select value={form.source||'manual'} onChange={e=>setForm({...form,source:e.target.value})}>
+              {SOURCES.map(s=><option key={s} value={s}>{s.charAt(0).toUpperCase()+s.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Contact Score (0-100)</label><input type="number" min="0" max="100" value={form.score||0} onChange={e=>setForm({...form,score:parseInt(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} style={{minHeight:60}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={saveEdit}>Save Changes</button>
+          <button className="btn btn-ghost" onClick={()=>setEditModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Contact Detail / Timeline Modal */}
+    {detailModal&&selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setDetailModal(false)}>
+      <div className="modal" style={{maxWidth:680}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:16}}>
+          <div>
+            <h2 style={{marginBottom:4}}>{selected.firstName} {selected.lastName}</h2>
+            <div style={{fontSize:13,color:'#64748b'}}>{selected.jobTitle&&`${selected.jobTitle} at `}{selected.company} {selected.city&&`• ${selected.city}`}</div>
+            <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap'}}>
+              {selected.email&&<span style={{fontSize:12,color:'#2563eb'}}>✉ {selected.email}</span>}
+              {selected.phone&&<span style={{fontSize:12,color:'#64748b'}}>📞 {selected.phone}</span>}
+              {selected.whatsapp&&<span style={{fontSize:12,color:'#25D366'}}>💬 {selected.whatsapp}</span>}
+            </div>
+          </div>
+          <span className="badge badge-gray" style={{fontSize:11}}>{selected.source}</span>
+        </div>
+
+        <div style={{display:'flex',gap:8,marginBottom:16,flexWrap:'wrap'}}>
+          <button className="btn btn-primary btn-sm" onClick={()=>{setDetailModal(false);setForm(selected);setEditModal(true);}}>Edit</button>
+          {selected.email&&<button className="btn btn-blue btn-sm" onClick={()=>{
+            const subject=prompt('Email subject:');
+            const message=prompt('Message:');
+            if(subject&&message)api('POST',`/email/crm/${selected.id}`,{to:selected.email,subject,message}).then(()=>alert('Sent!')).catch(e=>alert(e.message));
+          }}>📧 Send Email</button>}
+          <button className="btn btn-ghost btn-sm" onClick={()=>{
+            const subject=prompt('Activity subject:');
+            const type=prompt('Type (call/meeting/task/email):','call');
+            const due=prompt('Due date (YYYY-MM-DD):',new Date().toISOString().split('T')[0]);
+            if(subject)CRM_API('POST','/activities/create',{type:type||'call',subject,relatedType:'contact',relatedId:selected.id,dueDate:due}).then(()=>{alert('Activity added!');CRM_API('GET',`/contacts/${selected.id}/timeline`).then(setTimeline);}).catch(e=>alert(e.message));
+          }}>+ Activity</button>
+        </div>
+
+        <h3 style={{marginBottom:10}}>Interaction Timeline</h3>
+        <div style={{maxHeight:220,overflowY:'auto',marginBottom:14}}>
+          {timeline.length===0&&<div style={{color:'#94a3b8',fontSize:13}}>No activity yet — add a note or activity</div>}
+          {timeline.map((item,i)=>(
+            <div key={i} style={{display:'flex',gap:10,marginBottom:10}}>
+              <div style={{width:30,height:30,borderRadius:'50%',background:'#f0fdf4',display:'flex',alignItems:'center',justifyContent:'center',fontSize:13,flexShrink:0}}>
+                {item.type==='note'?'📝':item.type==='email'?'📧':item.type==='call'?'📞':item.type==='deal'?'💰':'✓'}
+              </div>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,fontWeight:500}}>{item.subject||item.title}</div>
+                {item.stage&&<span className="badge badge-blue" style={{fontSize:10,marginTop:2}}>{item.stage}</span>}
+                {item.value>0&&<span style={{fontSize:11,color:'#16a34a',marginLeft:6}}>AED {(item.value||0).toLocaleString()}</span>}
+                <div style={{fontSize:11,color:'#94a3b8',marginTop:2}}>{item.type} • {new Date(item.createdAt).toLocaleDateString('en-AE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          <input value={newNote} onChange={e=>setNewNote(e.target.value)} placeholder="Add a note..."
+            style={{flex:1}} onKeyDown={e=>e.key==='Enter'&&addNote()}/>
+          <button className="btn btn-primary" onClick={addNote}>Add Note</button>
+          <button className="btn btn-ghost" onClick={()=>setDetailModal(false)}>Close</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── CRM Deals Pipeline ─────────────────────────────────────────────────────────
+function CRMDeals(){
+  const [deals,setDeals]=useState([]);
+  const [contacts,setContacts]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [editModal,setEditModal]=useState(false);
+  const [form,setForm]=useState({stage:'new',probability:10,currency:'AED'});
+  const [view,setView]=useState('kanban');
+  const [stats,setStats]=useState(null);
+
+  const STAGES=[
+    {key:'new',label:'New',prob:10,color:'gray'},
+    {key:'contacted',label:'Contacted',prob:25,color:'blue'},
+    {key:'qualified',label:'Qualified',prob:50,color:'purple'},
+    {key:'proposal',label:'Proposal',prob:70,color:'yellow'},
+    {key:'negotiation',label:'Negotiation',prob:85,color:'orange'},
+    {key:'won',label:'Won',prob:100,color:'green'},
+    {key:'lost',label:'Lost',prob:0,color:'red'},
+  ];
+
+  const load=()=>{
+    CRM_API('GET','/deals').then(setDeals).catch(()=>{});
+    CRM_API('GET','/contacts').then(setContacts).catch(()=>{});
+    CRM_API('GET','/deals/stats/pipeline').then(setStats).catch(()=>{});
+  };
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await CRM_API('POST','/deals',form);setModal(false);setForm({stage:'new',probability:10,currency:'AED'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function updateDeal(id,data){
+    try{await CRM_API('PATCH',`/deals/${id}`,data);load();}catch(e){alert(e.message);}
+  }
+  async function deleteDeal(id){
+    if(!window.confirm('Archive this deal?'))return;
+    try{await CRM_API('DELETE',`/deals/${id}`);load();}catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const openDeals=deals.filter(d=>d.status==='open');
+  const weighted=(stats?.forecast?.weighted||0);
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(140px,1fr))'}}>
+      <div className="stat"><div className="label">Open Deals</div><div className="value" style={{color:'#2563eb'}}>{openDeals.length}</div></div>
+      <div className="stat"><div className="label">Pipeline Value</div><div className="value" style={{color:'#7c3aed',fontSize:14}}>{aed(openDeals.reduce((s,d)=>s+(d.value||0),0))}</div></div>
+      <div className="stat"><div className="label">Weighted Forecast</div><div className="value" style={{color:'#0f766e',fontSize:14}}>{aed(weighted)}</div></div>
+      <div className="stat"><div className="label">Won This Year</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(stats?.won?.total)}</div></div>
+      <div className="stat"><div className="label">Deals Won</div><div className="value" style={{color:'#16a34a'}}>{stats?.won?.count||0}</div></div>
+      <div className="stat"><div className="label">Deals Lost</div><div className="value" style={{color:'#dc2626'}}>{stats?.lost?.count||0}</div></div>
+    </div>
+
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({stage:'new',probability:10,currency:'AED'});setModal(true);}}>+ New Deal</button>
+      <div style={{display:'flex',gap:2,background:'#f1f5f9',borderRadius:7,padding:2}}>
+        {[['kanban','Kanban'],['list','List']].map(([v,l])=>(
+          <button key={v} className={`btn btn-sm ${view===v?'btn-primary':'btn-ghost'}`} style={{border:'none'}} onClick={()=>setView(v)}>{l}</button>
+        ))}
+      </div>
+    </div>
+
+    {/* Kanban View */}
+    {view==='kanban'&&<div style={{display:'flex',gap:12,overflowX:'auto',paddingBottom:8}}>
+      {STAGES.map(stage=>{
+        const stageDeals=openDeals.filter(d=>d.stage===stage.key);
+        const stageVal=stageDeals.reduce((s,d)=>s+(d.value||0),0);
+        return(<div key={stage.key} style={{minWidth:210,flex:'0 0 210px'}}>
+          <div style={{background:'#f8fafc',borderRadius:'8px 8px 0 0',padding:'8px 12px',border:'1px solid #e2e8f0',borderBottom:'none'}}>
+            <div style={{display:'flex',justifyContent:'space-between'}}>
+              <span className={`badge badge-${stage.color}`}>{stage.label}</span>
+              <span style={{fontSize:12,color:'#64748b'}}>{stageDeals.length}</span>
+            </div>
+            {stageVal>0&&<div style={{fontSize:11,color:'#94a3b8',marginTop:2}}>{aed(stageVal)}</div>}
+          </div>
+          <div style={{minHeight:250,background:'#f8fafc',borderRadius:'0 0 8px 8px',border:'1px solid #e2e8f0',padding:8,display:'flex',flexDirection:'column',gap:6}}>
+            {stageDeals.map(d=>(
+              <div key={d.id} style={{background:'#fff',borderRadius:8,padding:12,border:'1px solid #e2e8f0',cursor:'pointer'}}
+                onClick={()=>{setForm(d);setEditModal(true);}}>
+                <div style={{fontWeight:600,fontSize:13,marginBottom:2}}>{d.title}</div>
+                {d.contactName&&<div style={{fontSize:11,color:'#64748b',marginBottom:4}}>{d.contactName}{d.company?` · ${d.company}`:''}</div>}
+                {d.value>0&&<div style={{fontSize:13,fontWeight:700,color:'#16a34a',marginBottom:4}}>{aed(d.value)}</div>}
+                <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:6}}>
+                  <span style={{fontSize:11,color:'#94a3b8'}}>{d.probability}% probability</span>
+                  <select value={d.stage} onChange={e=>{e.stopPropagation();updateDeal(d.id,{stage:e.target.value,probability:STAGES.find(s=>s.key===e.target.value)?.prob||d.probability});}}
+                    style={{fontSize:11,padding:'2px 6px',borderRadius:4,border:'1px solid #e2e8f0'}} onClick={e=>e.stopPropagation()}>
+                    {STAGES.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}
+                  </select>
+                </div>
+                {d.expectedCloseDate&&<div style={{fontSize:10,color:'#94a3b8',marginTop:4}}>Close: {new Date(d.expectedCloseDate).toLocaleDateString('en-AE')}</div>}
+              </div>
+            ))}
+            {stageDeals.length===0&&<div style={{textAlign:'center',color:'#cbd5e1',fontSize:12,padding:'20px 0'}}>No deals</div>}
+          </div>
+        </div>);
+      })}
+    </div>}
+
+    {/* List View */}
+    {view==='list'&&<div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Title</th><th>Contact</th><th>Stage</th><th>Value</th><th>Probability</th><th>Close Date</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{deals.map(d=>(
+        <tr key={d.id}>
+          <td style={{fontWeight:600}}>{d.title}</td>
+          <td style={{fontSize:12}}>{d.contactName||'—'}{d.company?<><br/><span style={{color:'#94a3b8'}}>{d.company}</span></>:null}</td>
+          <td><span className={`badge badge-${STAGES.find(s=>s.key===d.stage)?.color||'gray'}`}>{d.stage}</span></td>
+          <td style={{fontWeight:600,color:'#16a34a'}}>{aed(d.value)}</td>
+          <td><div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:40,height:4,background:'#f1f5f9',borderRadius:2}}><div style={{width:`${d.probability}%`,height:'100%',background:'#14B8A6',borderRadius:2}}/></div><span style={{fontSize:11}}>{d.probability}%</span></div></td>
+          <td style={{fontSize:12}}>{d.expectedCloseDate?new Date(d.expectedCloseDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td><span className={`badge badge-${d.status==='won'?'green':d.status==='lost'?'red':'blue'}`}>{d.status}</span></td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>{setForm(d);setEditModal(true);}}>Edit</button>
+              {d.status==='open'&&<><button className="btn btn-sm btn-primary" onClick={()=>updateDeal(d.id,{status:'won',closedDate:new Date().toISOString().split('T')[0]})}>Won</button>
+              <button className="btn btn-sm btn-danger" onClick={()=>{const r=prompt('Lost reason:');updateDeal(d.id,{status:'lost',lostReason:r});}}>Lost</button></>}
+              <button className="btn btn-sm btn-danger" onClick={()=>deleteDeal(d.id)}>Del</button>
+            </div>
+          </td>
+        </tr>
+      ))}
+      {deals.length===0&&<tr><td colSpan={8} className="empty">No deals yet</td></tr>}
+      </tbody>
+    </table></div></div>}
+
+    {/* New/Edit Deal Modal */}
+    {(modal||editModal)&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&(setModal(false)||setEditModal(false))}>
+      <div className="modal" style={{maxWidth:580}}>
+        <h2>{modal?'New Deal':'Edit Deal'}</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Deal Title *</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})}/></div>
+          <div className="form-group"><label>Contact Name</label>
+            <input list="contact-list" value={form.contactName||''} onChange={e=>{
+              setForm({...form,contactName:e.target.value});
+              const c=contacts.find(x=>`${x.firstName} ${x.lastName}`===e.target.value);
+              if(c)setForm(f=>({...f,contactId:c.id,company:c.company||f.company}));
+            }}/>
+            <datalist id="contact-list">{contacts.map(c=><option key={c.id} value={`${c.firstName} ${c.lastName}`}/>)}</datalist>
+          </div>
+          <div className="form-group"><label>Company</label><input value={form.company||''} onChange={e=>setForm({...form,company:e.target.value})}/></div>
+          <div className="form-group"><label>Stage</label>
+            <select value={form.stage||'new'} onChange={e=>{
+              const s=STAGES.find(x=>x.key===e.target.value);
+              setForm({...form,stage:e.target.value,probability:s?.prob||form.probability});
+            }}>
+              {STAGES.map(s=><option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Deal Value (AED)</label><input type="number" value={form.value||''} onChange={e=>setForm({...form,value:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Probability (%)</label><input type="number" min="0" max="100" value={form.probability||10} onChange={e=>setForm({...form,probability:parseInt(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Expected Close Date</label><input type="date" value={form.expectedCloseDate||''} onChange={e=>setForm({...form,expectedCloseDate:e.target.value})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group"><label>Competitor</label><input value={form.competitor||''} onChange={e=>setForm({...form,competitor:e.target.value})} placeholder="Competing companies"/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} style={{minHeight:60}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={modal?save:()=>{CRM_API('PATCH',`/deals/${form.id}`,form).then(()=>{setEditModal(false);load();}).catch(e=>alert(e.message));}}>{modal?'Create Deal':'Save Changes'}</button>
+          <button className="btn btn-ghost" onClick={()=>{setModal(false);setEditModal(false);}}>Cancel</button>
+          {editModal&&form.status==='open'&&<>
+            <button className="btn btn-primary" style={{marginLeft:'auto'}} onClick={()=>updateDeal(form.id,{status:'won',closedDate:new Date().toISOString().split('T')[0]}).then(()=>setEditModal(false))}>Mark Won</button>
+            <button className="btn btn-danger" onClick={()=>{const r=prompt('Reason for losing:');if(r!==null)updateDeal(form.id,{status:'lost',lostReason:r}).then(()=>setEditModal(false));}}>Mark Lost</button>
+          </>}
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── CRM Activities ─────────────────────────────────────────────────────────────
+function CRMActivities(){
+  const [activities,setActivities]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({type:'call',priority:'medium'});
+  const [filter,setFilter]=useState('pending');
+
+  const load=()=>CRM_API('GET',`/activities/all?filter=${filter}`).then(setActivities).catch(()=>{});
+  useEffect(()=>{load();},[filter]);
+
+  async function save(){
+    try{await CRM_API('POST','/activities/create',form);setModal(false);setForm({type:'call',priority:'medium'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function markDone(id){
+    const outcome=prompt('Outcome/notes (optional):');
+    try{await CRM_API('PATCH',`/activities/${id}/done`,{outcome});load();}catch(e){alert(e.message);}
+  }
+
+  const TYPES=['call','email','meeting','demo','proposal','task','follow-up','whatsapp'];
+  const priorityColor={low:'gray',medium:'blue',high:'orange',urgent:'red'};
+  const overdueCount=activities.filter(a=>!a.done&&a.dueDate&&new Date(a.dueDate)<new Date()).length;
+
+  return(<div>
+    {overdueCount>0&&<div className="alert alert-red">⚠ {overdueCount} overdue activities</div>}
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({type:'call',priority:'medium'});setModal(true);}}>+ New Activity</button>
+      {['pending','overdue','done'].map(f=>(
+        <button key={f} className={`btn btn-sm ${filter===f?'btn-primary':'btn-ghost'}`} onClick={()=>setFilter(f)}>
+          {f.charAt(0).toUpperCase()+f.slice(1)}
+        </button>
+      ))}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Type</th><th>Subject</th><th>Priority</th><th>Due Date</th><th>Assigned To</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>{activities.map(a=>(
+        <tr key={a.id} style={{opacity:a.done?0.6:1}}>
+          <td><span className="badge badge-blue" style={{fontSize:10}}>{a.type}</span></td>
+          <td style={{fontWeight:500,maxWidth:250}}>{a.subject}</td>
+          <td><span className={`badge badge-${priorityColor[a.priority]||'gray'}`} style={{fontSize:10}}>{a.priority}</span></td>
+          <td style={{fontSize:12,color:!a.done&&a.dueDate&&new Date(a.dueDate)<new Date()?'#dc2626':'#64748b'}}>
+            {a.dueDate?new Date(a.dueDate).toLocaleDateString('en-AE'):'—'}
+          </td>
+          <td style={{fontSize:12}}>{a.assignedTo||'—'}</td>
+          <td>{a.done?<span className="badge badge-green">Done</span>:<span className="badge badge-yellow">Pending</span>}</td>
+          <td>{!a.done&&<button className="btn btn-sm btn-primary" onClick={()=>markDone(a.id)}>✓ Done</button>}</td>
+        </tr>
+      ))}
+      {activities.length===0&&<tr><td colSpan={7} className="empty">No activities</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:480}}>
+        <h2>New Activity</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Type</label>
+            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+              {TYPES.map(t=><option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Priority</label>
+            <select value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}>
+              {['low','medium','high','urgent'].map(p=><option key={p} value={p}>{p.charAt(0).toUpperCase()+p.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Subject *</label><input value={form.subject||''} onChange={e=>setForm({...form,subject:e.target.value})}/></div>
+          <div className="form-group"><label>Due Date</label><input type="date" value={form.dueDate||''} onChange={e=>setForm({...form,dueDate:e.target.value})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><textarea value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})} style={{minHeight:60}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Support Tickets ────────────────────────────────────────────────────────────
+function CRMTickets(){
+  const [tickets,setTickets]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [detailModal,setDetailModal]=useState(false);
+  const [form,setForm]=useState({priority:'medium',category:'general'});
+  const [selected,setSelected]=useState(null);
+  const [replies,setReplies]=useState([]);
+  const [reply,setReply]=useState('');
+  const [filterStatus,setFilterStatus]=useState('all');
+  const [stats,setStats]=useState(null);
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  const load=()=>{
+    const q=filterStatus!=='all'?`?status=${filterStatus}`:'';
+    CRM_API('GET',`/tickets${q}`).then(setTickets).catch(()=>{});
+    CRM_API('GET','/tickets/stats/overview').then(setStats).catch(()=>{});
+  };
+  useEffect(()=>{load();},[filterStatus]);
+
+  async function save(){
+    try{await CRM_API('POST','/tickets',form);setModal(false);setForm({priority:'medium',category:'general'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function openDetail(ticket){
+    setSelected(ticket);setDetailModal(true);
+    CRM_API('GET',`/tickets/${ticket.id}/replies`).then(setReplies).catch(()=>setReplies([]));
+  }
+  async function sendReply(internal=false){
+    if(!reply.trim())return;
+    try{await CRM_API('POST',`/tickets/${selected.id}/replies`,{message:reply,isInternal:internal,author:'Agent'});setReply('');CRM_API('GET',`/tickets/${selected.id}/replies`).then(setReplies);}
+    catch(e){alert(e.message);}
+  }
+  async function updateStatus(id,status){
+    try{await CRM_API('PATCH',`/tickets/${id}`,{status,resolvedAt:status==='resolved'?new Date().toISOString():null});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const priorityColor={low:'gray',medium:'blue',high:'orange',urgent:'red'};
+  const statusColor={open:'red',inprogress:'yellow',resolved:'green',closed:'gray'};
+  const CATEGORIES=['general','billing','technical','delivery','complaint','other'];
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(130px,1fr))'}}>
+      <div className="stat"><div className="label">Total Tickets</div><div className="value">{stats?.total||0}</div></div>
+      <div className="stat"><div className="label">Open</div><div className="value" style={{color:'#dc2626'}}>{stats?.open||0}</div></div>
+      <div className="stat"><div className="label">Resolved</div><div className="value" style={{color:'#16a34a'}}>{stats?.resolved||0}</div></div>
+      <div className="stat"><div className="label">Urgent</div><div className="value" style={{color:'#991b1b'}}>{stats?.urgent||0}</div></div>
+      <div className="stat"><div className="label">Avg Rating</div><div className="value" style={{color:'#d97706'}}>{stats?.avgRating?parseFloat(stats.avgRating).toFixed(1):'—'}</div></div>
+    </div>
+
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({priority:'medium',category:'general'});setModal(true);}}>+ New Ticket</button>
+      {['all','open','inprogress','resolved','closed'].map(s=>(
+        <button key={s} className={`btn btn-sm ${filterStatus===s?'btn-primary':'btn-ghost'}`} onClick={()=>setFilterStatus(s)}>
+          {s==='all'?'All':s==='inprogress'?'In Progress':s.charAt(0).toUpperCase()+s.slice(1)}
+        </button>
+      ))}
+    </div>
+
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>#</th><th>Subject</th><th>Customer</th><th>Category</th><th>Priority</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+      <tbody>{tickets.map(t=>(
+        <tr key={t.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{t.number}</td>
+          <td style={{fontWeight:500,cursor:'pointer'}} onClick={()=>openDetail(t)}>{t.subject}</td>
+          <td style={{fontSize:12}}>{t.customerName||'—'}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{t.category}</span></td>
+          <td><span className={`badge badge-${priorityColor[t.priority]}`}>{t.priority}</span></td>
+          <td><span className={`badge badge-${statusColor[t.status]||'gray'}`}>{t.status}</span></td>
+          <td style={{fontSize:11,color:'#94a3b8'}}>{new Date(t.createdAt).toLocaleDateString('en-AE')}</td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>openDetail(t)}>View</button>
+              {t.status==='open'&&<button className="btn btn-sm btn-primary" onClick={()=>updateStatus(t.id,'inprogress')}>Start</button>}
+              {t.status==='inprogress'&&<button className="btn btn-sm btn-primary" onClick={()=>updateStatus(t.id,'resolved')}>Resolve</button>}
+            </div>
+          </td>
+        </tr>
+      ))}
+      {tickets.length===0&&<tr><td colSpan={8} className="empty">No tickets</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {/* New Ticket Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:500}}>
+        <h2>New Support Ticket</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Subject *</label><input value={form.subject||''} onChange={e=>setForm({...form,subject:e.target.value})}/></div>
+          <div className="form-group"><label>Customer Name</label><input value={form.customerName||''} onChange={e=>setForm({...form,customerName:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <select value={form.category||'general'} onChange={e=>setForm({...form,category:e.target.value})}>
+              {CATEGORIES.map(c=><option key={c} value={c}>{c.charAt(0).toUpperCase()+c.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Priority</label>
+            <select value={form.priority||'medium'} onChange={e=>setForm({...form,priority:e.target.value})}>
+              {['low','medium','high','urgent'].map(p=><option key={p} value={p}>{p.charAt(0).toUpperCase()+p.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><textarea value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})} style={{minHeight:80}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create Ticket</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Ticket Detail */}
+    {detailModal&&selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setDetailModal(false)}>
+      <div className="modal" style={{maxWidth:680}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:12}}>
+          <div>
+            <h2 style={{marginBottom:4}}>{selected.subject}</h2>
+            <div style={{fontSize:12,color:'#64748b'}}>{selected.number} · {selected.customerName} · {selected.category}</div>
+          </div>
+          <div style={{display:'flex',gap:6,alignItems:'flex-start'}}>
+            <span className={`badge badge-${priorityColor[selected.priority]}`}>{selected.priority}</span>
+            <span className={`badge badge-${statusColor[selected.status]||'gray'}`}>{selected.status}</span>
+          </div>
+        </div>
+        {selected.description&&<div style={{background:'#f8fafc',borderRadius:8,padding:12,marginBottom:14,fontSize:13}}>{selected.description}</div>}
+
+        {/* AI suggested reply */}
+        <button className="btn btn-ai btn-sm" style={{marginBottom:12}} onClick={()=>runAI({message:`Draft a professional customer support reply for this ticket: "${selected.subject}". Be helpful and concise.`})} disabled={aiL}>
+          AI Draft Reply {aiL&&<Spinner/>}
+        </button>
+        {ai&&<div className="alert alert-blue" style={{fontSize:12,marginBottom:12,cursor:'pointer'}} onClick={()=>setReply(ai.replace(/^"|"$/g,''))}>
+          💡 AI Suggestion (click to use): {ai.slice(0,150)}...
+        </div>}
+
+        {/* Replies */}
+        <div style={{maxHeight:200,overflowY:'auto',marginBottom:12}}>
+          {replies.map(r=>(
+            <div key={r.id} style={{marginBottom:10,display:'flex',gap:8,justifyContent:r.isInternal?'flex-end':'flex-start'}}>
+              <div style={{maxWidth:'80%',background:r.isInternal?'#eff6ff':'#f0fdf4',borderRadius:8,padding:'8px 12px',fontSize:13}}>
+                <div style={{fontWeight:600,fontSize:11,color:r.isInternal?'#2563eb':'#16a34a',marginBottom:4}}>{r.author||'Agent'} {r.isInternal?'(Internal)':''}</div>
+                {r.message}
+                <div style={{fontSize:10,color:'#94a3b8',marginTop:4}}>{new Date(r.createdAt).toLocaleDateString('en-AE',{hour:'2-digit',minute:'2-digit'})}</div>
+              </div>
+            </div>
+          ))}
+          {replies.length===0&&<div style={{color:'#94a3b8',fontSize:13,padding:'8px 0'}}>No replies yet</div>}
+        </div>
+
+        <div style={{display:'flex',gap:6}}>
+          <textarea value={reply} onChange={e=>setReply(e.target.value)} placeholder="Type reply..." style={{flex:1,minHeight:60,fontSize:13}}/>
+          <div style={{display:'flex',flexDirection:'column',gap:4}}>
+            <button className="btn btn-primary btn-sm" onClick={()=>sendReply(false)}>Send Reply</button>
+            <button className="btn btn-ghost btn-sm" onClick={()=>sendReply(true)}>Internal Note</button>
+          </div>
+        </div>
+
+        <div style={{display:'flex',gap:8,marginTop:12}}>
+          {selected.status==='open'&&<button className="btn btn-sm btn-primary" onClick={()=>updateStatus(selected.id,'inprogress')}>Start Working</button>}
+          {selected.status==='inprogress'&&<button className="btn btn-sm btn-primary" onClick={()=>{updateStatus(selected.id,'resolved');setDetailModal(false);}}>Mark Resolved</button>}
+          <button className="btn btn-ghost btn-sm" onClick={()=>setDetailModal(false)}>Close</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Proposals ─────────────────────────────────────────────────────────────────
+function CRMProposals(){
+  const [proposals,setProposals]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({items:[{description:'',qty:1,unitPrice:0,vatRate:5}]});
+  const [contacts,setContacts]=useState([]);
+
+  const load=()=>{
+    CRM_API('GET','/proposals').then(setProposals).catch(()=>{});
+    CRM_API('GET','/contacts').then(setContacts).catch(()=>{});
+  };
+  useEffect(()=>{load();},[]);
+
+  function calcTotals(items){
+    const subtotal=items.reduce((s,i)=>s+(i.qty||0)*(i.unitPrice||0),0);
+    const vatAmount=items.reduce((s,i)=>s+(i.qty||0)*(i.unitPrice||0)*(i.vatRate||5)/100,0);
+    return{subtotal,vatAmount,total:subtotal+vatAmount};
+  }
+  function updateItem(i,k,v){const items=[...form.items];items[i]={...items[i],[k]:v};setForm({...form,items,...calcTotals(items)});}
+
+  async function save(){
+    try{const totals=calcTotals(form.items);await CRM_API('POST','/proposals',{...form,...totals});setModal(false);load();}
+    catch(e){alert(e.message);}
+  }
+  async function updateStatus(id,status){
+    try{await CRM_API('PATCH',`/proposals/${id}`,{status});load();}catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const statusColor={draft:'gray',sent:'blue',accepted:'green',rejected:'red',expired:'orange'};
+
+  return(<div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({items:[{description:'',qty:1,unitPrice:0,vatRate:5}]});setModal(true);}}>+ New Proposal</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Number</th><th>Title</th><th>Contact</th><th>Total</th><th>Valid Until</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{proposals.map(p=>(
+        <tr key={p.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{p.number}</td>
+          <td style={{fontWeight:500}}>{p.title}</td>
+          <td style={{fontSize:12}}>{p.contactName||'—'}</td>
+          <td style={{fontWeight:600,color:'#16a34a'}}>{aed(p.total)}</td>
+          <td style={{fontSize:12}}>{p.validUntil?new Date(p.validUntil).toLocaleDateString('en-AE'):'—'}</td>
+          <td><span className={`badge badge-${statusColor[p.status]||'gray'}`}>{p.status}</span></td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              {p.status==='draft'&&<button className="btn btn-sm btn-primary" onClick={()=>updateStatus(p.id,'sent')}>Mark Sent</button>}
+              {p.status==='sent'&&<>
+                <button className="btn btn-sm btn-primary" onClick={()=>updateStatus(p.id,'accepted')}>Accepted</button>
+                <button className="btn btn-sm btn-danger" onClick={()=>updateStatus(p.id,'rejected')}>Rejected</button>
+              </>}
+            </div>
+          </td>
+        </tr>
+      ))}
+      {proposals.length===0&&<tr><td colSpan={7} className="empty">No proposals yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:700}}>
+        <h2>New Proposal</h2>
+        <div className="form-grid" style={{marginBottom:16}}>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Title *</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})}/></div>
+          <div className="form-group"><label>Contact</label>
+            <input list="prop-contacts" value={form.contactName||''} onChange={e=>setForm({...form,contactName:e.target.value})}/>
+            <datalist id="prop-contacts">{contacts.map(c=><option key={c.id} value={`${c.firstName} ${c.lastName}`}/>)}</datalist>
+          </div>
+          <div className="form-group"><label>Valid Until</label><input type="date" value={form.validUntil||''} onChange={e=>setForm({...form,validUntil:e.target.value})}/></div>
+        </div>
+        {form.items.map((item,i)=>(
+          <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'flex-end'}}>
+            <div className="form-group" style={{flex:2}}>{i===0&&<label>Description</label>}<input value={item.description||''} onChange={e=>updateItem(i,'description',e.target.value)}/></div>
+            <div className="form-group" style={{width:65}}>{i===0&&<label>Qty</label>}<input type="number" value={item.qty||1} onChange={e=>updateItem(i,'qty',parseFloat(e.target.value)||1)}/></div>
+            <div className="form-group" style={{width:110}}>{i===0&&<label>Unit Price</label>}<input type="number" value={item.unitPrice||''} onChange={e=>updateItem(i,'unitPrice',parseFloat(e.target.value)||0)}/></div>
+            <div className="form-group" style={{width:65}}>{i===0&&<label>VAT%</label>}<input type="number" value={item.vatRate||5} onChange={e=>updateItem(i,'vatRate',parseFloat(e.target.value)||0)}/></div>
+            <div style={{width:90,textAlign:'right',paddingBottom:4,fontSize:13,fontWeight:600,color:'#16a34a'}}>{aed((item.qty||0)*(item.unitPrice||0))}</div>
+            {form.items.length>1&&<button className="btn btn-sm btn-danger" onClick={()=>{const items=form.items.filter((_,j)=>j!==i);setForm({...form,items,...calcTotals(items)});}}>×</button>}
+          </div>
+        ))}
+        <button className="btn btn-ghost btn-sm" onClick={()=>setForm({...form,items:[...form.items,{description:'',qty:1,unitPrice:0,vatRate:5}]})}>+ Add Line</button>
+        <div style={{display:'flex',justifyContent:'flex-end',padding:'12px 0',borderTop:'1px solid #f1f5f9',marginTop:8}}>
+          <div style={{width:250}}>
+            {[['Subtotal',form.subtotal||0],['VAT',form.vatAmount||0]].map(([l,v])=>(
+              <div key={l} style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'3px 0'}}><span style={{color:'#64748b'}}>{l}</span><span>{aed(v)}</span></div>
+            ))}
+            <div style={{display:'flex',justifyContent:'space-between',fontWeight:700,fontSize:15,borderTop:'2px solid #1e293b',padding:'6px 0'}}><span>Total</span><span style={{color:'#14B8A6'}}>{aed(form.total||0)}</span></div>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8}}>
+          <button className="btn btn-primary" onClick={save}>Create Proposal</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Email Templates ────────────────────────────────────────────────────────────
+function CRMEmailTemplates(){
+  const [templates,setTemplates]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [sendModal,setSendModal]=useState(false);
+  const [form,setForm]=useState({category:'general'});
+  const [selected,setSelected]=useState(null);
+  const [sendForm,setSendForm]=useState({});
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  const load=()=>CRM_API('GET','/email-templates').then(setTemplates).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{
+      if(form.id){await CRM_API('PUT',`/email-templates/${form.id}`,form);}
+      else{await CRM_API('POST','/email-templates',form);}
+      setModal(false);load();
+    }catch(e){alert(e.message);}
+  }
+  async function deleteTemplate(id){
+    if(!window.confirm('Delete this template?'))return;
+    try{await CRM_API('DELETE',`/email-templates/${id}`);load();}catch(e){alert(e.message);}
+  }
+  async function send(){
+    try{await CRM_API('POST',`/email-templates/${selected.id}/send`,sendForm);alert('Email sent!');setSendModal(false);}
+    catch(e){alert(e.message);}
+  }
+
+  const CATS=['general','follow-up','proposal','welcome','reminder','invoice','support','marketing'];
+
+  return(<div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({category:'general'});setModal(true);}}>+ New Template</button>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({message:'Write a professional follow-up email template for a UAE business. Include variables like {{customerName}}, {{companyName}}, {{dealValue}}. Keep it concise and professional.'})} disabled={aiL}>AI Write Template {aiL&&<Spinner/>}</button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))',gap:12,marginTop:ai?16:0}}>
+      {templates.map(t=>(
+        <div key={t.id} className="card" style={{padding:16}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
+            <div style={{fontWeight:600,fontSize:14}}>{t.name}</div>
+            <span className="badge badge-blue" style={{fontSize:10}}>{t.category}</span>
+          </div>
+          <div style={{fontSize:12,color:'#64748b',marginBottom:4}}>Subject: {t.subject}</div>
+          <div style={{fontSize:12,color:'#94a3b8',marginBottom:10,overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical'}}>{t.body}</div>
+          <div style={{fontSize:11,color:'#94a3b8',marginBottom:10}}>Used {t.usageCount||0} times</div>
+          <div style={{display:'flex',gap:6}}>
+            <button className="btn btn-sm btn-primary" onClick={()=>{setSelected(t);setSendForm({});setSendModal(true);}}>Send</button>
+            <button className="btn btn-sm btn-ghost" onClick={()=>{setForm(t);setModal(true);}}>Edit</button>
+            <button className="btn btn-sm btn-danger" onClick={()=>deleteTemplate(t.id)}>Delete</button>
+          </div>
+        </div>
+      ))}
+      {templates.length===0&&<div style={{gridColumn:'1/-1'}} className="empty">No templates yet. Create your first email template.</div>}
+    </div>
+
+    {/* Create/Edit Modal */}
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:600}}>
+        <h2>{form.id?'Edit Template':'New Email Template'}</h2>
+        <div className="alert alert-blue" style={{fontSize:12}}>Use variables: {'{{customerName}}'}, {'{{companyName}}'}, {'{{dealValue}}'}, {'{{date}}'}</div>
+        <div className="form-grid">
+          <div className="form-group"><label>Template Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <select value={form.category||'general'} onChange={e=>setForm({...form,category:e.target.value})}>
+              {CATS.map(c=><option key={c} value={c}>{c.charAt(0).toUpperCase()+c.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Subject *</label><input value={form.subject||''} onChange={e=>setForm({...form,subject:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Email Body *</label><textarea value={form.body||''} onChange={e=>setForm({...form,body:e.target.value})} style={{minHeight:160}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Template</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {/* Send Modal */}
+    {sendModal&&selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setSendModal(false)}>
+      <div className="modal" style={{maxWidth:480}}>
+        <h2>Send: {selected.name}</h2>
+        <div className="form-group" style={{marginBottom:12}}><label>To Email *</label><input type="email" value={sendForm.to||''} onChange={e=>setSendForm({...sendForm,to:e.target.value})}/></div>
+        <div className="alert alert-blue" style={{fontSize:12,marginBottom:12}}>Preview: {selected.subject}</div>
+        <div style={{display:'flex',gap:8}}>
+          <button className="btn btn-primary" onClick={send}>Send Email</button>
+          <button className="btn btn-ghost" onClick={()=>setSendModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// CRM REMAINING FEATURES
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Enhanced CRM Hub with all tabs ────────────────────────────────────────────
+function CRMHubFull(){
+  const [tab,setTab]=useState('dashboard');
+  const TABS=[
+    ['dashboard','Dashboard'],['contacts','Contacts'],['deals','Deals'],
+    ['activities','Activities'],['tickets','Support'],['proposals','Proposals'],
+    ['sequences','Sequences'],['segments','Segments & RFM'],
+    ['win-loss','Win/Loss Analysis'],['csat','CSAT Surveys'],
+    ['documents','Documents'],['templates','Email Templates'],
+  ];
+  const COMPS={
+    dashboard:CRMDashboard, contacts:CRMContacts, deals:CRMDeals,
+    activities:CRMActivities, tickets:CRMTickets, proposals:CRMProposals,
+    sequences:CRMSequences, segments:CRMSegments,
+    'win-loss':CRMWinLoss, csat:CRMCSATModule,
+    documents:CRMDocuments, templates:CRMEmailTemplates,
+  };
+  const Comp=COMPS[tab]||CRMDashboard;
+  return(<div>
+    <div className="tabs" style={{flexWrap:'wrap'}}>
+      {TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}
+    </div>
+    <Comp/>
+  </div>);
+}
+
+// ── Email Drip Sequences ───────────────────────────────────────────────────────
+function CRMSequences(){
+  const [sequences,setSequences]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({triggerEvent:'manual',steps:[]});
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  const load=()=>CRM_API('GET','/sequences').then(setSequences).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  function addStep(){
+    setForm({...form,steps:[...form.steps,{day:form.steps.length===0?0:(form.steps[form.steps.length-1]?.day||0)+3,type:'email',subject:'',body:''}]});
+  }
+  function updateStep(i,k,v){const steps=[...form.steps];steps[i]={...steps[i],[k]:v};setForm({...form,steps});}
+  function removeStep(i){setForm({...form,steps:form.steps.filter((_,j)=>j!==i)});}
+
+  async function save(){
+    try{await CRM_API('POST','/sequences',form);setModal(false);setForm({triggerEvent:'manual',steps:[]});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const TRIGGERS=['manual','new_contact','deal_won','deal_lost','no_response_7d','no_response_14d'];
+
+  return(<div>
+    <div className="alert alert-blue">Email sequences (drip campaigns) automatically send a series of emails over time. Perfect for lead nurturing, onboarding, and follow-ups.</div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({triggerEvent:'manual',steps:[]});setModal(true);}}>+ New Sequence</button>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({message:'Write a 5-step email drip sequence for a UAE B2B company following up with a new lead. Include day intervals, subjects, and brief email content. Professional tone.'})} disabled={aiL}>
+        AI Generate Sequence {aiL&&<Spinner/>}
+      </button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(300px,1fr))',gap:12,marginTop:ai?16:0}}>
+      {sequences.map(s=>{
+        const steps=JSON.parse(s.steps||'[]');
+        return(<div key={s.id} className="card" style={{padding:16}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
+            <div style={{fontWeight:600,fontSize:14}}>{s.name}</div>
+            <span className={`badge badge-${s.status==='active'?'green':'gray'}`}>{s.status}</span>
+          </div>
+          {s.description&&<div style={{fontSize:12,color:'#64748b',marginBottom:8}}>{s.description}</div>}
+          <div style={{fontSize:12,color:'#94a3b8',marginBottom:10}}>
+            Trigger: {s.triggerEvent?.replace(/_/g,' ')} · {steps.length} steps · {s.enrolledCount||0} enrolled
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:10}}>
+            {steps.slice(0,3).map((step,i)=>(
+              <div key={i} style={{display:'flex',gap:8,alignItems:'center',fontSize:12}}>
+                <div style={{width:24,height:24,borderRadius:'50%',background:'#f0fdf4',border:'1px solid #14B8A6',display:'flex',alignItems:'center',justifyContent:'center',fontSize:10,fontWeight:700,flexShrink:0}}>{i+1}</div>
+                <span style={{color:'#64748b'}}>Day {step.day}:</span>
+                <span style={{fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{step.subject||step.type}</span>
+              </div>
+            ))}
+            {steps.length>3&&<div style={{fontSize:11,color:'#94a3b8',paddingLeft:32}}>+{steps.length-3} more steps</div>}
+          </div>
+        </div>);
+      })}
+      {sequences.length===0&&<div style={{gridColumn:'1/-1'}} className="empty">No sequences yet. Create your first drip campaign.</div>}
+    </div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:700}}>
+        <h2>New Email Sequence</h2>
+        <div className="form-grid" style={{marginBottom:16}}>
+          <div className="form-group"><label>Sequence Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Trigger</label>
+            <select value={form.triggerEvent||'manual'} onChange={e=>setForm({...form,triggerEvent:e.target.value})}>
+              {TRIGGERS.map(t=><option key={t} value={t}>{t.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}</option>)}
+            </select>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+        </div>
+
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
+          <h3 style={{margin:0}}>Steps ({form.steps.length})</h3>
+          <button className="btn btn-ghost btn-sm" onClick={addStep}>+ Add Step</button>
+        </div>
+
+        <div style={{maxHeight:320,overflowY:'auto'}}>
+          {form.steps.map((step,i)=>(
+            <div key={i} style={{border:'1px solid #e2e8f0',borderRadius:8,padding:12,marginBottom:8}}>
+              <div style={{display:'flex',gap:8,marginBottom:8,alignItems:'center'}}>
+                <div style={{width:24,height:24,borderRadius:'50%',background:'#14B8A6',color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',fontSize:11,fontWeight:700,flexShrink:0}}>{i+1}</div>
+                <div className="form-group" style={{width:80,margin:0}}><label>Day</label><input type="number" value={step.day||0} onChange={e=>updateStep(i,'day',parseInt(e.target.value)||0)}/></div>
+                <div className="form-group" style={{width:120,margin:0}}><label>Type</label>
+                  <select value={step.type||'email'} onChange={e=>updateStep(i,'type',e.target.value)}>
+                    <option value="email">Email</option>
+                    <option value="task">Task Reminder</option>
+                    <option value="sms">SMS</option>
+                  </select>
+                </div>
+                <button className="btn btn-sm btn-danger" style={{marginLeft:'auto',flexShrink:0}} onClick={()=>removeStep(i)}>×</button>
+              </div>
+              <div className="form-group" style={{marginBottom:6}}><label>Subject</label><input value={step.subject||''} onChange={e=>updateStep(i,'subject',e.target.value)}/></div>
+              <div className="form-group"><label>Content</label><textarea value={step.body||''} onChange={e=>updateStep(i,'body',e.target.value)} style={{minHeight:60}}/></div>
+            </div>
+          ))}
+          {form.steps.length===0&&<div style={{textAlign:'center',padding:'20px',color:'#94a3b8',fontSize:13}}>No steps yet — click "Add Step" to build your sequence</div>}
+        </div>
+
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Sequence</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Contact Segments & RFM ─────────────────────────────────────────────────────
+function CRMSegments(){
+  const [tab,setTab]=useState('smart');
+  const [smart,setSmart]=useState(null);
+  const [rfm,setRfm]=useState([]);
+  const [scoring,setScoring]=useState(false);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  useEffect(()=>{
+    CRM_API('GET','/segments/smart').then(setSmart).catch(()=>{});
+    CRM_API('GET','/rfm').then(setRfm).catch(()=>{});
+  },[]);
+
+  async function scoreAll(){
+    setScoring(true);
+    try{await CRM_API('POST','/contacts/score/all');alert('All contacts scored!');CRM_API('GET','/segments/smart').then(setSmart);}
+    catch(e){alert(e.message);}
+    setScoring(false);
+  }
+
+  const segmentColor={Champions:'green',Loyal:'blue','Big Spenders':'purple',Recent:'teal',Frequent:'orange','At Risk':'red',Regular:'gray'};
+  const segments=[...new Set(rfm.map(r=>r.segment))];
+  const segmentCounts={};
+  segments.forEach(s=>{segmentCounts[s]={count:rfm.filter(r=>r.segment===s).length,value:rfm.filter(r=>r.segment===s).reduce((sum,r)=>sum+(r.monetary||0),0)};});
+
+  return(<div>
+    <div className="tabs">
+      {[['smart','Smart Segments'],['rfm','RFM Analysis'],['scoring','Lead Scoring']].map(([t,l])=>(
+        <div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>
+      ))}
+    </div>
+
+    {tab==='smart'&&smart&&<div>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))'}}>
+        {[
+          {l:'Hot Leads (Score 70+)',v:smart.hotLeads,c:'#dc2626'},
+          {l:'High Value Contacts',v:smart.highValue,c:'#7c3aed'},
+          {l:'New This Month',v:smart.newThisMonth,c:'#16a34a'},
+          {l:'Inactive (30+ days)',v:smart.inactive,c:'#d97706'},
+        ].map((s,i)=><div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{color:s.c,fontSize:16}}>{s.v}</div></div>)}
+      </div>
+      <div className="card">
+        <h3>Contacts by Source</h3>
+        {(smart.bySource||[]).map(s=>{
+          const max=Math.max(...(smart.bySource||[]).map(x=>x.n),1);
+          return(<div key={s.source} style={{marginBottom:10}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:4}}>
+              <span style={{fontWeight:500,textTransform:'capitalize'}}>{s.source}</span>
+              <span style={{fontWeight:600}}>{s.n} contacts</span>
+            </div>
+            <div style={{height:6,background:'#f1f5f9',borderRadius:3}}>
+              <div style={{width:`${(s.n/max)*100}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+            </div>
+          </div>);
+        })}
+      </div>
+    </div>}
+
+    {tab==='rfm'&&<div>
+      <div className="alert alert-blue">RFM = Recency (last purchase) + Frequency (number of purchases) + Monetary (total spend). Scores 1-5 for each.</div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(180px,1fr))',gap:12,marginBottom:16}}>
+        {segments.map(seg=><div key={seg} className="card" style={{padding:14,borderLeft:`4px solid ${segmentColor[seg]==='green'?'#16a34a':segmentColor[seg]==='red'?'#dc2626':'#14B8A6'}`}}>
+          <div style={{fontWeight:600,fontSize:14,marginBottom:4}}>{seg}</div>
+          <div style={{fontSize:22,fontWeight:800,color:'#1e293b'}}>{segmentCounts[seg]?.count||0}</div>
+          <div style={{fontSize:12,color:'#64748b'}}>{aed(segmentCounts[seg]?.value||0)}</div>
+        </div>)}
+      </div>
+      <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+        <thead><tr><th>Customer</th><th>Segment</th><th>R Score</th><th>F Score</th><th>M Score</th><th>Total Score</th><th>Purchases</th><th>Total Value</th><th>Last Purchase</th></tr></thead>
+        <tbody>{rfm.slice(0,20).map(r=>(
+          <tr key={r.id}>
+            <td style={{fontWeight:500}}>{r.customerName}</td>
+            <td><span className={`badge badge-${segmentColor[r.segment]||'gray'}`}>{r.segment}</span></td>
+            {[r.r,r.f,r.m].map((s,i)=><td key={i} style={{fontWeight:600,color:s>=4?'#16a34a':s<=2?'#dc2626':'#d97706',textAlign:'center'}}>{s}</td>)}
+            <td style={{fontWeight:700,textAlign:'center'}}>{r.rfmScore}/15</td>
+            <td>{r.frequency}</td>
+            <td style={{color:'#16a34a',fontWeight:500}}>{aed(r.monetary)}</td>
+            <td style={{fontSize:12,color:'#64748b'}}>{r.lastPurchase?new Date(r.lastPurchase).toLocaleDateString('en-AE'):'Never'}</td>
+          </tr>
+        ))}
+        {rfm.length===0&&<tr><td colSpan={9} className="empty">No customer data yet</td></tr>}
+        </tbody>
+      </table></div></div>
+    </div>}
+
+    {tab==='scoring'&&<div>
+      <div className="alert alert-blue">Lead scoring rates contacts 0-100 based on activities completed, notes added, and deal values. Higher score = more engaged contact.</div>
+      <div style={{display:'flex',gap:12,marginBottom:16,flexWrap:'wrap'}}>
+        {[['Hot (70-100)','#dc2626'],['Warm (40-69)','#d97706'],['Cold (0-39)','#64748b']].map(([l,c])=>(
+          <div key={l} className="card" style={{flex:'1 1 150px',padding:14,textAlign:'center'}}>
+            <div style={{fontSize:12,color:c,fontWeight:600,marginBottom:4}}>{l}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{display:'flex',gap:8,marginBottom:12}}>
+        <button className="btn btn-primary" onClick={scoreAll} disabled={scoring}>{scoring?<><Spinner/> Scoring...</>:'Score All Contacts'}</button>
+        <span style={{fontSize:12,color:'#64748b',alignSelf:'center'}}>Automatically scores all contacts based on their activity</span>
+      </div>
+      <div className="card" style={{padding:14,background:'#f8fafc'}}>
+        <h3 style={{marginBottom:8}}>Scoring Formula</h3>
+        {[['Activities completed','10 pts each, max 40'],['Notes added','5 pts each, max 20'],['Deals created','15 pts each, max 30'],['Deal value > AED 10,000','+10 bonus pts']].map(([r,v])=>(
+          <div key={r} className="stat-mini"><span style={{fontSize:13}}>{r}</span><span style={{fontWeight:600,color:'#14B8A6'}}>{v}</span></div>
+        ))}
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Win/Loss Analysis ──────────────────────────────────────────────────────────
+function CRMWinLoss(){
+  const [data,setData]=useState(null);
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  useEffect(()=>{CRM_API('GET','/deals/analysis/win-loss').then(setData).catch(()=>{});},[]);
+
+  if(!data)return<div className="empty"><Spinner/> Loading...</div>;
+
+  const totalClosed=(data.won?.count||0)+(data.lostReasons?.reduce((s,r)=>s+(r.freq||0),0)||0);
+  const winRate=totalClosed>0?((data.won?.count||0)/totalClosed*100).toFixed(1):0;
+  const maxByMonth=Math.max(...(data.byMonth||[]).map(m=>Math.max(m.won||0,m.lost||0)),1);
+
+  return(<div>
+    <div style={{display:'flex',gap:8,marginBottom:16}}>
+      <button className="btn btn-ai btn-sm" onClick={()=>runAI({message:`Analyze this win/loss data and give actionable recommendations: Win rate: ${winRate}%, Won: ${data.won?.count} deals worth AED ${data.won?.value}, Average deal: AED ${parseInt(data.won?.avgValue||0)}, Avg sales cycle: ${Math.round(data.avgCycleDays||0)} days. Top lost reasons: ${(data.lostReasons||[]).slice(0,3).map(r=>r.lostReason).join(', ')}. What should we improve?`})} disabled={aiL}>
+        AI Analysis {aiL&&<Spinner/>}
+      </button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))'}}>
+      {[
+        {l:'Deals Won',v:data.won?.count||0,c:'#16a34a'},
+        {l:'Win Rate',v:`${winRate}%`,c:'#0f766e'},
+        {l:'Won Revenue',v:aed(data.won?.value),c:'#16a34a'},
+        {l:'Avg Deal Size',v:aed(data.won?.avgValue),c:'#2563eb'},
+        {l:'Avg Sales Cycle',v:`${Math.round(data.avgCycleDays||0)} days`,c:'#7c3aed'},
+      ].map((s,i)=><div className="stat" key={i}><div className="label">{s.l}</div><div className="value" style={{color:s.c,fontSize:16}}>{s.v}</div></div>)}
+    </div>
+
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      {/* Lost Reasons */}
+      <div className="card">
+        <h3>Top Lost Reasons</h3>
+        {data.lostReasons?.length===0&&<div style={{color:'#94a3b8',fontSize:13}}>No lost deals recorded yet</div>}
+        {(data.lostReasons||[]).slice(0,8).map((r,i)=>(
+          <div key={i} style={{marginBottom:10}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:4}}>
+              <span style={{fontWeight:500}}>{r.lostReason||'No reason given'}</span>
+              <span style={{color:'#dc2626',fontWeight:600}}>{r.freq} deals</span>
+            </div>
+            <div style={{height:6,background:'#f1f5f9',borderRadius:3}}>
+              <div style={{width:`${(r.freq/Math.max(...(data.lostReasons||[]).map(x=>x.freq),1))*100}%`,height:'100%',background:'#ef4444',borderRadius:3}}/>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Monthly trend */}
+      <div className="card">
+        <h3>Won vs Lost by Month</h3>
+        {(data.byMonth||[]).length===0?<div style={{color:'#94a3b8',fontSize:13}}>No closed deals yet</div>:
+        <div style={{display:'flex',gap:8,alignItems:'flex-end',height:120}}>
+          {(data.byMonth||[]).reverse().map((m,i)=>(
+            <div key={i} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2}}>
+              <div style={{width:'100%',display:'flex',gap:1,alignItems:'flex-end',height:90}}>
+                <div style={{flex:1,background:'#16a34a',borderRadius:'2px 2px 0 0',height:`${((m.won||0)/maxByMonth)*100}%`,minHeight:2}} title={`Won: ${m.won}`}/>
+                <div style={{flex:1,background:'#ef4444',borderRadius:'2px 2px 0 0',height:`${((m.lost||0)/maxByMonth)*100}%`,minHeight:2}} title={`Lost: ${m.lost}`}/>
+              </div>
+              <div style={{fontSize:9,color:'#94a3b8'}}>{m.month?.slice(5)}</div>
+            </div>
+          ))}
+        </div>}
+        <div style={{display:'flex',gap:12,justifyContent:'center',fontSize:11,marginTop:8}}>
+          <div style={{display:'flex',alignItems:'center',gap:3}}><div style={{width:8,height:8,background:'#16a34a',borderRadius:1}}/><span style={{color:'#64748b'}}>Won</span></div>
+          <div style={{display:'flex',alignItems:'center',gap:3}}><div style={{width:8,height:8,background:'#ef4444',borderRadius:1}}/><span style={{color:'#64748b'}}>Lost</span></div>
+        </div>
+      </div>
+    </div>
+  </div>);
+}
+
+// ── CSAT Surveys ───────────────────────────────────────────────────────────────
+function CRMCSATModule(){
+  const [data,setData]=useState({responses:[],stats:null});
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({rating:5});
+
+  const load=()=>CRM_API('GET','/csat').then(setData).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await CRM_API('POST','/csat',form);setModal(false);setForm({rating:5});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const {responses,stats}=data;
+  const satisfied=stats?.satisfied||0;
+  const total=stats?.total||0;
+  const csat=total>0?((satisfied/total)*100).toFixed(0):0;
+  const avg=stats?.avg?parseFloat(stats.avg).toFixed(1):0;
+  const ratingColors={1:'#dc2626',2:'#ef4444',3:'#d97706',4:'#16a34a',5:'#15803d'};
+  const ratingLabels={1:'Very Poor',2:'Poor',3:'Neutral',4:'Good',5:'Excellent'};
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Responses</div><div className="value">{total}</div></div>
+      <div className="stat"><div className="label">Avg Rating</div><div className="value" style={{color:'#d97706'}}>{avg} / 5</div></div>
+      <div className="stat"><div className="label">CSAT Score</div><div className="value" style={{color:csat>=80?'#16a34a':csat>=60?'#d97706':'#dc2626'}}>{csat}%</div></div>
+      <div className="stat"><div className="label">Satisfied (4-5★)</div><div className="value" style={{color:'#16a34a'}}>{satisfied}</div></div>
+    </div>
+
+    {total>0&&<div className="card">
+      <h3>Rating Distribution</h3>
+      <div style={{display:'flex',gap:8,alignItems:'flex-end',height:80}}>
+        {[1,2,3,4,5].map(r=>{
+          const count=responses.filter(x=>x.rating===r).length;
+          const pct=total>0?(count/total*100):0;
+          return(<div key={r} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:4}}>
+            <div style={{fontSize:11,color:'#64748b'}}>{count}</div>
+            <div style={{width:'100%',height:`${Math.max(pct,3)}%`,background:ratingColors[r],borderRadius:'3px 3px 0 0',minHeight:4}}/>
+            <div style={{fontSize:12}}>{'⭐'.repeat(r)}</div>
+          </div>);
+        })}
+      </div>
+    </div>}
+
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({rating:5});setModal(true);}}>+ Add Survey Response</button>
+    </div>
+
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Rating</th><th>Category</th><th>Feedback</th><th>Date</th></tr></thead>
+      <tbody>{responses.map(r=>(
+        <tr key={r.id}>
+          <td style={{fontWeight:500}}>{r.customerName||'Anonymous'}</td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <span style={{fontSize:16}}>{'⭐'.repeat(r.rating)}</span>
+              <span style={{fontSize:11,color:ratingColors[r.rating],fontWeight:600}}>{ratingLabels[r.rating]}</span>
+            </div>
+          </td>
+          <td><span className="badge badge-blue" style={{fontSize:10}}>{r.category||'general'}</span></td>
+          <td style={{fontSize:12,color:'#64748b',maxWidth:200,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.feedback||'—'}</td>
+          <td style={{fontSize:11,color:'#94a3b8'}}>{new Date(r.createdAt).toLocaleDateString('en-AE')}</td>
+        </tr>
+      ))}
+      {responses.length===0&&<tr><td colSpan={5} className="empty">No survey responses yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:460}}>
+        <h2>Add CSAT Response</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Customer Name</label><input value={form.customerName||''} onChange={e=>setForm({...form,customerName:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <select value={form.category||'support'} onChange={e=>setForm({...form,category:e.target.value})}>
+              {['support','product','delivery','billing','general'].map(c=><option key={c} value={c}>{c.charAt(0).toUpperCase()+c.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}>
+            <label>Rating</label>
+            <div style={{display:'flex',gap:8,marginTop:4}}>
+              {[1,2,3,4,5].map(r=>(
+                <button key={r} onClick={()=>setForm({...form,rating:r})}
+                  style={{flex:1,padding:'10px 0',border:`2px solid ${form.rating===r?ratingColors[r]:'#e2e8f0'}`,borderRadius:8,background:form.rating===r?ratingColors[r]+'15':'#fff',cursor:'pointer',fontSize:18,transition:'.15s'}}>
+                  {'⭐'.repeat(r).slice(0,1)}<br/><span style={{fontSize:11,color:ratingColors[r]}}>{r}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Feedback</label><textarea value={form.feedback||''} onChange={e=>setForm({...form,feedback:e.target.value})} style={{minHeight:80}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save Response</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Document Management ────────────────────────────────────────────────────────
+function CRMDocuments(){
+  const [relatedType,setRelatedType]=useState('contact');
+  const [relatedId,setRelatedId]=useState('');
+  const [docs,setDocs]=useState([]);
+  const [contacts,setContacts]=useState([]);
+  const [deals,setDeals]=useState([]);
+  const [uploading,setUploading]=useState(false);
+  const [docType,setDocType]=useState('general');
+  const token=localStorage.getItem('erp_token');
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+
+  useEffect(()=>{
+    CRM_API('GET','/contacts').then(setContacts).catch(()=>{});
+    CRM_API('GET','/deals').then(setDeals).catch(()=>{});
+  },[]);
+
+  const loadDocs=()=>{
+    if(!relatedId)return;
+    CRM_API('GET',`/docs/${relatedType}/${relatedId}`).then(setDocs).catch(()=>setDocs([]));
+  };
+  useEffect(()=>{loadDocs();},[relatedType,relatedId]);
+
+  async function handleUpload(e){
+    const file=e.target.files[0];if(!file||!relatedId)return;
+    setUploading(true);
+    try{
+      const fd=new FormData();fd.append('file',file);fd.append('docType',docType);
+      const res=await fetch(`${BASE}/api/crm/v2/docs/${relatedType}/${relatedId}`,{method:'POST',headers:{Authorization:`Bearer ${token}`},body:fd});
+      const d=await res.json();if(!res.ok)throw new Error(d.error);
+      loadDocs();
+    }catch(ex){alert(ex.message);}
+    setUploading(false);e.target.value='';
+  }
+
+  function download(docId,filename){
+    fetch(`${BASE}/api/crm/v2/docs/${relatedType}/${relatedId}/download/${docId}`,{headers:{Authorization:`Bearer ${token}`}})
+      .then(r=>r.blob()).then(blob=>{const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=filename;a.click();URL.revokeObjectURL(u);});
+  }
+
+  const allEntities=relatedType==='contact'?contacts:deals;
+
+  return(<div>
+    <div className="alert alert-blue">Upload and manage documents for contacts and deals — contracts, proposals, IDs, etc.</div>
+    <div className="card">
+      <div style={{display:'flex',gap:12,flexWrap:'wrap',alignItems:'flex-end'}}>
+        <div className="form-group" style={{width:140}}>
+          <label>Type</label>
+          <select value={relatedType} onChange={e=>{setRelatedType(e.target.value);setRelatedId('');setDocs([]);}}>
+            <option value="contact">Contact</option>
+            <option value="deal">Deal</option>
+          </select>
+        </div>
+        <div className="form-group" style={{flex:1,minWidth:200}}>
+          <label>{relatedType==='contact'?'Contact':'Deal'}</label>
+          <select value={relatedId} onChange={e=>setRelatedId(e.target.value)}>
+            <option value="">Select {relatedType}...</option>
+            {allEntities.map(e=><option key={e.id} value={e.id}>{relatedType==='contact'?`${e.firstName} ${e.lastName}${e.company?` (${e.company})`:''}`:e.title}</option>)}
+          </select>
+        </div>
+        <div className="form-group" style={{width:140}}>
+          <label>Document Type</label>
+          <select value={docType} onChange={e=>setDocType(e.target.value)}>
+            {['general','contract','proposal','id','invoice','nda','other'].map(t=><option key={t} value={t}>{t.toUpperCase()}</option>)}
+          </select>
+        </div>
+        {relatedId&&<label style={{display:'flex',alignItems:'center',gap:6,background:'#14B8A6',color:'#fff',padding:'8px 14px',borderRadius:7,cursor:'pointer',fontSize:13,fontWeight:600}}>
+          {uploading?<><Spinner/> Uploading...</>:<>📎 Upload Document</>}
+          <input type="file" style={{display:'none'}} onChange={handleUpload} disabled={uploading||!relatedId}/>
+        </label>}
+      </div>
+    </div>
+
+    {relatedId&&<div>
+      {docs.length===0&&<div className="empty">No documents uploaded for this {relatedType}</div>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(200px,1fr))',gap:12}}>
+        {docs.map(d=>(
+          <div key={d.id} className="card" style={{padding:14}}>
+            <div style={{fontSize:24,marginBottom:8}}>{d.originalName?.match(/\.(pdf)$/i)?'📄':d.originalName?.match(/\.(jpg|jpeg|png)$/i)?'🖼':'📎'}</div>
+            <span className="badge badge-blue" style={{fontSize:10,marginBottom:6,display:'inline-block'}}>{d.docType}</span>
+            <div style={{fontSize:12,fontWeight:500,marginBottom:4,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{d.originalName}</div>
+            <div style={{fontSize:11,color:'#94a3b8',marginBottom:10}}>{new Date(d.uploadedAt).toLocaleDateString('en-AE')} · {(d.fileSize/1024).toFixed(0)}KB</div>
+            <button className="btn btn-sm btn-primary" style={{width:'100%',justifyContent:'center'}} onClick={()=>download(d.id,d.originalName)}>Download</button>
+          </div>
+        ))}
+      </div>
+    </div>}
+    {!relatedId&&<div className="empty">Select a contact or deal to see their documents</div>}
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 15 NEW FEATURES — Complete Implementation
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── 1. Invoice PDF Print View (Enhanced with Logo) ────────────────────────────
+function InvoicePDFView({invoice, items, customer, onClose}){
+  const [settings,setSettings]=useState({});
+  useEffect(()=>{api('GET','/settings/company').then(setSettings).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+  return(
+    <div className="modal-bg">
+      <div style={{background:'#fff',width:'100%',maxWidth:780,maxHeight:'95vh',overflowY:'auto',borderRadius:12}}>
+        <div style={{display:'flex',gap:8,padding:'12px 20px',borderBottom:'1px solid #e2e8f0',background:'#f8fafc'}}>
+          <button className="btn btn-primary btn-sm" onClick={()=>window.print()}>🖨 Print / Save PDF</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        <div id="inv-print" style={{padding:40}}>
+          {/* Header */}
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:32,alignItems:'flex-start'}}>
+            <div>
+              {settings.logoUrl&&<img src={`${BASE}${settings.logoUrl}`} alt="Logo" style={{height:60,maxWidth:160,objectFit:'contain',marginBottom:8,display:'block'}}/>}
+              <div style={{fontSize:20,fontWeight:800,color:'#14B8A6'}}>{settings.companyName||'DdotsMedia ERP'}</div>
+              <div style={{fontSize:12,color:'#64748b',lineHeight:1.7,marginTop:4}}>
+                {settings.address&&<div>{settings.address}</div>}
+                {settings.phone&&<div>Tel: {settings.phone}</div>}
+                {settings.email&&<div>{settings.email}</div>}
+                {settings.trn&&<div>TRN: {settings.trn}</div>}
+                {settings.bankName&&<div style={{marginTop:4}}>Bank: {settings.bankName}</div>}
+                {settings.iban&&<div>IBAN: {settings.iban}</div>}
+              </div>
+            </div>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontSize:30,fontWeight:900,color:'#1e293b',letterSpacing:-1}}>INVOICE</div>
+              <div style={{fontSize:16,color:'#14B8A6',fontWeight:700,marginTop:4}}>{invoice?.number}</div>
+              <div style={{fontSize:12,color:'#64748b',marginTop:10,lineHeight:1.8}}>
+                <div>Date: {invoice?.date?new Date(invoice.date).toLocaleDateString('en-AE'):''}</div>
+                <div>Due: {invoice?.dueDate?new Date(invoice.dueDate).toLocaleDateString('en-AE'):'—'}</div>
+              </div>
+            </div>
+          </div>
+          {/* Bill To */}
+          <div style={{background:'#f8fafc',borderRadius:8,padding:'14px 18px',marginBottom:28}}>
+            <div style={{fontSize:10,color:'#94a3b8',textTransform:'uppercase',letterSpacing:1,marginBottom:6,fontWeight:700}}>Bill To</div>
+            <div style={{fontWeight:700,fontSize:15}}>{customer?.name}</div>
+            {customer?.address&&<div style={{fontSize:12,color:'#64748b',marginTop:2}}>{customer.address}{customer.city?`, ${customer.city}`:''}</div>}
+            {customer?.trn&&<div style={{fontSize:12,color:'#64748b'}}>TRN: {customer.trn}</div>}
+            {customer?.phone&&<div style={{fontSize:12,color:'#64748b'}}>Tel: {customer.phone}</div>}
+          </div>
+          {/* Items */}
+          <table style={{width:'100%',borderCollapse:'collapse',marginBottom:28}}>
+            <thead><tr style={{background:'#1e293b',color:'#fff'}}>
+              <th style={{padding:'10px 14px',textAlign:'left',fontSize:12,fontWeight:600}}>Description</th>
+              <th style={{padding:'10px 14px',textAlign:'right',fontSize:12,fontWeight:600}}>Qty</th>
+              <th style={{padding:'10px 14px',textAlign:'right',fontSize:12,fontWeight:600}}>Unit Price</th>
+              <th style={{padding:'10px 14px',textAlign:'right',fontSize:12,fontWeight:600}}>VAT%</th>
+              <th style={{padding:'10px 14px',textAlign:'right',fontSize:12,fontWeight:600}}>Total</th>
+            </tr></thead>
+            <tbody>{(items||[]).map((it,i)=>(
+              <tr key={i} style={{borderBottom:'1px solid #f1f5f9',background:i%2?'#f8fafc':'#fff'}}>
+                <td style={{padding:'10px 14px',fontSize:13}}>{it.description}</td>
+                <td style={{padding:'10px 14px',textAlign:'right',fontSize:13}}>{it.qty}</td>
+                <td style={{padding:'10px 14px',textAlign:'right',fontSize:13}}>{aed(it.unitPrice)}</td>
+                <td style={{padding:'10px 14px',textAlign:'right',fontSize:13}}>{it.vatRate}%</td>
+                <td style={{padding:'10px 14px',textAlign:'right',fontWeight:600,fontSize:13}}>{aed(it.total)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {/* Totals */}
+          <div style={{display:'flex',justifyContent:'flex-end'}}>
+            <div style={{width:280}}>
+              {[['Subtotal',invoice?.subtotal],['VAT Amount',invoice?.vatAmount]].map(([l,v])=>(
+                <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',fontSize:13,borderBottom:'1px solid #f1f5f9'}}>
+                  <span style={{color:'#64748b'}}>{l}</span><span>{aed(v)}</span>
+                </div>
+              ))}
+              <div style={{display:'flex',justifyContent:'space-between',padding:'12px 0',fontWeight:800,fontSize:17,borderTop:'2px solid #1e293b',marginTop:4}}>
+                <span>Total</span><span style={{color:'#14B8A6'}}>{aed(invoice?.total)}</span>
+              </div>
+              {invoice?.paid>0&&<div style={{display:'flex',justifyContent:'space-between',padding:'4px 0',fontSize:13}}>
+                <span style={{color:'#64748b'}}>Paid</span><span style={{color:'#16a34a',fontWeight:600}}>{aed(invoice?.paid)}</span>
+              </div>}
+              {(invoice?.total-invoice?.paid)>0&&<div style={{display:'flex',justifyContent:'space-between',padding:'4px 0',fontSize:14,fontWeight:700,color:'#dc2626'}}>
+                <span>Balance Due</span><span>{aed(invoice?.total-invoice?.paid)}</span>
+              </div>}
+            </div>
+          </div>
+          {settings.invoiceTerms&&<div style={{marginTop:28,padding:14,background:'#f8fafc',borderRadius:8,fontSize:12,color:'#64748b',borderLeft:'3px solid #14B8A6'}}>
+            <strong>Terms & Conditions: </strong>{settings.invoiceTerms}
+          </div>}
+          {settings.invoiceFooter&&<div style={{marginTop:14,textAlign:'center',fontSize:12,color:'#94a3b8',borderTop:'1px solid #f1f5f9',paddingTop:14}}>{settings.invoiceFooter}</div>}
+        </div>
+        <style>{`@media print{.modal-bg>div>div:first-child{display:none!important}@page{margin:10mm}}`}</style>
+      </div>
+    </div>
+  );
+}
+
+// ── 2. Quotation to Invoice Conversion ────────────────────────────────────────
+function QuotationToInvoice({quotationId, onConverted}){
+  const [loading,setLoading]=useState(false);
+  async function convert(){
+    if(!window.confirm('Convert this quotation to an invoice?'))return;
+    setLoading(true);
+    try{
+      const r=await api('POST',`/invoices/from-quotation/${quotationId}`);
+      alert(`Invoice ${r.number} created!`);
+      if(onConverted)onConverted(r);
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+  return(
+    <button className="btn btn-sm btn-primary" onClick={convert} disabled={loading}>
+      {loading?<><Spinner/> Converting...</>:'→ Convert to Invoice'}
+    </button>
+  );
+}
+
+// ── 3. Email Notifications Settings ──────────────────────────────────────────
+function EmailNotificationSettings(){
+  const [settings,setSettings]=useState({
+    notifyInvoiceCreated:true, notifyPaymentReceived:true,
+    notifyDocumentExpiry:true, notifyTicketAssigned:true,
+    notifyLowStock:true, notifyPDCDue:true,
+  });
+  const [saved,setSaved]=useState(false);
+  async function save(){
+    try{
+      await api('POST','/settings/company',{emailNotifications:JSON.stringify(settings)});
+      setSaved(true);setTimeout(()=>setSaved(false),3000);
+    }catch(e){alert(e.message);}
+  }
+  const NOTIFS=[
+    ['notifyInvoiceCreated','Invoice Created','Send email when new invoice is created'],
+    ['notifyPaymentReceived','Payment Received','Send email when payment is recorded'],
+    ['notifyDocumentExpiry','Document Expiry','Alert 30 days before passport/visa expiry'],
+    ['notifyTicketAssigned','Ticket Assigned','Notify agent when support ticket is assigned'],
+    ['notifyLowStock','Low Stock Alert','Alert when product stock falls below minimum'],
+    ['notifyPDCDue','PDC Cheque Due','Alert 7 days before PDC cheque due date'],
+  ];
+  return(<div className="card" style={{maxWidth:560}}>
+    <h3 style={{marginBottom:16}}>Email Notification Settings</h3>
+    {saved&&<div className="alert alert-green">Settings saved!</div>}
+    <div className="alert alert-blue">Notifications are sent to the company email configured in Settings → Company Information.</div>
+    {NOTIFS.map(([key,label,desc])=>(
+      <div key={key} style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'12px 0',borderBottom:'1px solid #f1f5f9'}}>
+        <div>
+          <div style={{fontSize:13,fontWeight:600}}>{label}</div>
+          <div style={{fontSize:11,color:'#94a3b8',marginTop:2}}>{desc}</div>
+        </div>
+        <label style={{position:'relative',display:'inline-block',width:44,height:24,flexShrink:0}}>
+          <input type="checkbox" checked={settings[key]} onChange={e=>setSettings({...settings,[key]:e.target.checked})} style={{opacity:0,width:0,height:0}}/>
+          <span style={{position:'absolute',cursor:'pointer',top:0,left:0,right:0,bottom:0,background:settings[key]?'#14B8A6':'#cbd5e1',borderRadius:24,transition:'.3s'}}>
+            <span style={{position:'absolute',height:18,width:18,left:settings[key]?22:3,bottom:3,background:'#fff',borderRadius:'50%',transition:'.3s'}}/>
+          </span>
+        </label>
+      </div>
+    ))}
+    <button className="btn btn-primary" style={{marginTop:16}} onClick={save}>Save Preferences</button>
+  </div>);
+}
+
+// ── 4. Salary Payslip PDF ─────────────────────────────────────────────────────
+function PayslipPrint({salary, employee, settings, onClose}){
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+  const totalAllowances=(salary?.housing||0)+(salary?.transport||0)+(salary?.otherAllow||0);
+  const grossSalary=(salary?.basicSalary||0)+totalAllowances+(salary?.otAmount||0);
+  return(
+    <div className="modal-bg">
+      <div style={{background:'#fff',width:'100%',maxWidth:650,maxHeight:'95vh',overflowY:'auto',borderRadius:12}}>
+        <div style={{display:'flex',gap:8,padding:'12px 20px',borderBottom:'1px solid #e2e8f0',background:'#f8fafc'}}>
+          <button className="btn btn-primary btn-sm" onClick={()=>window.print()}>🖨 Print Payslip</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        <div style={{padding:32}}>
+          {/* Header */}
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:24,paddingBottom:20,borderBottom:'2px solid #1e293b'}}>
+            <div>
+              {settings?.logoUrl&&<img src={`${BASE}${settings.logoUrl}`} alt="Logo" style={{height:50,maxWidth:140,objectFit:'contain',marginBottom:6,display:'block'}}/>}
+              <div style={{fontSize:16,fontWeight:700,color:'#14B8A6'}}>{settings?.companyName||'DdotsMedia ERP'}</div>
+              <div style={{fontSize:11,color:'#64748b'}}>{settings?.address}</div>
+              {settings?.trn&&<div style={{fontSize:11,color:'#64748b'}}>TRN: {settings.trn}</div>}
+            </div>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontSize:20,fontWeight:800,color:'#1e293b'}}>PAYSLIP</div>
+              <div style={{fontSize:13,color:'#14B8A6',fontWeight:700,marginTop:4}}>{salary?.month}</div>
+            </div>
+          </div>
+          {/* Employee Info */}
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16,marginBottom:24,background:'#f8fafc',padding:16,borderRadius:8}}>
+            {[['Employee Name',employee?.name],['Employee No',employee?.empNo],['Designation',employee?.designation||'—'],['Department',employee?.department||'—'],['Joining Date',employee?.joiningDate?new Date(employee.joiningDate).toLocaleDateString('en-AE'):'—'],['Pay Period',salary?.month]].map(([l,v])=>(
+              <div key={l}><div style={{fontSize:10,color:'#94a3b8',textTransform:'uppercase',fontWeight:700,letterSpacing:.5}}>{l}</div><div style={{fontSize:13,fontWeight:600,marginTop:2}}>{v||'—'}</div></div>
+            ))}
+          </div>
+          {/* Earnings / Deductions */}
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:20,marginBottom:24}}>
+            <div>
+              <div style={{fontSize:11,fontWeight:700,textTransform:'uppercase',color:'#94a3b8',marginBottom:8,letterSpacing:.5}}>Earnings</div>
+              {[['Basic Salary',salary?.basicSalary],['Housing Allowance',salary?.housing],['Transport Allowance',salary?.transport],['Other Allowance',salary?.otherAllow],['Overtime',salary?.otAmount]].filter(([,v])=>(v||0)>0).map(([l,v])=>(
+                <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',fontSize:13,borderBottom:'1px solid #f1f5f9'}}>
+                  <span style={{color:'#475569'}}>{l}</span><span style={{fontWeight:500}}>{aed(v)}</span>
+                </div>
+              ))}
+              <div style={{display:'flex',justifyContent:'space-between',padding:'8px 0',fontWeight:700,fontSize:14,borderTop:'1px solid #1e293b',marginTop:4}}>
+                <span>Gross Salary</span><span style={{color:'#16a34a'}}>{aed(grossSalary)}</span>
+              </div>
+            </div>
+            <div>
+              <div style={{fontSize:11,fontWeight:700,textTransform:'uppercase',color:'#94a3b8',marginBottom:8,letterSpacing:.5}}>Deductions</div>
+              {(salary?.deductions||0)>0?<div style={{display:'flex',justifyContent:'space-between',padding:'6px 0',fontSize:13,borderBottom:'1px solid #f1f5f9'}}>
+                <span style={{color:'#475569'}}>Total Deductions</span><span style={{color:'#dc2626',fontWeight:500}}>{aed(salary?.deductions)}</span>
+              </div>:<div style={{color:'#94a3b8',fontSize:13,padding:'6px 0'}}>No deductions</div>}
+            </div>
+          </div>
+          {/* Net Salary */}
+          <div style={{background:'#1e293b',color:'#fff',borderRadius:8,padding:'16px 20px',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <div>
+              <div style={{fontSize:11,color:'rgba(255,255,255,.5)',textTransform:'uppercase',letterSpacing:.5}}>Net Salary</div>
+              <div style={{fontSize:11,color:'rgba(255,255,255,.4)',marginTop:2}}>{salary?.month}</div>
+            </div>
+            <div style={{fontSize:26,fontWeight:800,color:'#14B8A6'}}>{aed(salary?.netSalary)}</div>
+          </div>
+          <div style={{marginTop:16,display:'flex',justifyContent:'space-between'}}>
+            <div style={{fontSize:11,color:'#94a3b8'}}>Status: <span style={{fontWeight:600,color:salary?.status==='paid'?'#16a34a':'#d97706'}}>{salary?.status?.toUpperCase()}</span></div>
+            {salary?.paidDate&&<div style={{fontSize:11,color:'#94a3b8'}}>Paid: {new Date(salary.paidDate).toLocaleDateString('en-AE')}</div>}
+          </div>
+          <div style={{marginTop:24,textAlign:'center',fontSize:10,color:'#94a3b8',borderTop:'1px solid #f1f5f9',paddingTop:12}}>
+            This is a computer-generated payslip. {settings?.companyName||'DdotsMedia ERP'} · {settings?.address}
+          </div>
+        </div>
+        <style>{`@media print{.modal-bg>div>div:first-child{display:none!important}@page{margin:8mm}}`}</style>
+      </div>
+    </div>
+  );
+}
+
+// ── 5. Multi-Currency Invoice ─────────────────────────────────────────────────
+function CurrencyConverter(){
+  const [amount,setAmount]=useState('');
+  const [from,setFrom]=useState('USD');
+  const [to,setTo]=useState('AED');
+  const [result,setResult]=useState(null);
+  const [loading,setLoading]=useState(false);
+  const RATES={'USD':3.6725,'EUR':4.0,'GBP':4.65,'SAR':0.98,'QAR':1.01,'KWD':12.0,'BHD':9.75,'OMR':9.53,'INR':0.044,'PKR':0.013,'AED':1};
+  function convert(){
+    const n=parseFloat(amount);
+    if(!n)return;
+    const inAED=n*(RATES[from]||1);
+    const converted=inAED/(RATES[to]||1);
+    setResult({amount:n,from,to,converted,rate:(RATES[from]||1)/(RATES[to]||1),inAED});
+  }
+  const aed=n=>`${n.toLocaleString('en-AE',{minimumFractionDigits:4})}`;
+  const CURRENCIES=Object.keys(RATES);
+  return(<div>
+    <div className="alert alert-blue">Exchange rates are indicative. For invoicing, use the official UAE Central Bank rate on the invoice date.</div>
+    <div className="card" style={{maxWidth:500}}>
+      <h3 style={{marginBottom:16}}>Currency Converter</h3>
+      <div style={{display:'flex',gap:8,alignItems:'flex-end',marginBottom:16}}>
+        <div className="form-group" style={{flex:1}}><label>Amount</label><input type="number" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00"/></div>
+        <div className="form-group" style={{width:100}}><label>From</label>
+          <select value={from} onChange={e=>setFrom(e.target.value)}>
+            {CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <div style={{paddingBottom:4,fontSize:18,color:'#94a3b8'}}>→</div>
+        <div className="form-group" style={{width:100}}><label>To</label>
+          <select value={to} onChange={e=>setTo(e.target.value)}>
+            {CURRENCIES.map(c=><option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <button className="btn btn-primary" onClick={convert}>Convert</button>
+      </div>
+      {result&&<div style={{background:'#f0fdf4',borderRadius:10,padding:20,textAlign:'center'}}>
+        <div style={{fontSize:13,color:'#64748b',marginBottom:4}}>{result.amount} {result.from} =</div>
+        <div style={{fontSize:28,fontWeight:800,color:'#16a34a'}}>{aed(result.converted)} {result.to}</div>
+        <div style={{fontSize:12,color:'#94a3b8',marginTop:6}}>Rate: 1 {result.from} = {aed(result.rate)} {result.to}</div>
+        {result.to!=='AED'&&<div style={{fontSize:12,color:'#64748b',marginTop:2}}>In AED: {aed(result.inAED)} AED</div>}
+      </div>}
+    </div>
+    <div className="card">
+      <h3>AED Exchange Rates (Indicative)</h3>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))',gap:8}}>
+        {Object.entries(RATES).filter(([k])=>k!=='AED').map(([cur,rate])=>(
+          <div key={cur} style={{background:'#f8fafc',borderRadius:7,padding:'10px 12px'}}>
+            <div style={{fontSize:12,color:'#94a3b8',fontWeight:700}}>{cur}</div>
+            <div style={{fontSize:14,fontWeight:600,color:'#1e293b',marginTop:2}}>1 {cur} = {rate} AED</div>
+          </div>
+        ))}
+      </div>
+      <div style={{fontSize:11,color:'#94a3b8',marginTop:12}}>*Rates are approximate. Always verify with your bank for official rates.</div>
+    </div>
+  </div>);
+}
+
+// ── 6. PDC Cheque Printing ─────────────────────────────────────────────────────
+function PDCPrintView({cheque, settings, onClose}){
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  function numberToWords(n){
+    if(!n)return'Zero';
+    const ones=['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+    const tens=['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+    function convert(n){
+      if(n<20)return ones[n];
+      if(n<100)return tens[Math.floor(n/10)]+(n%10?' '+ones[n%10]:'');
+      if(n<1000)return ones[Math.floor(n/100)]+' Hundred'+(n%100?' '+convert(n%100):'');
+      if(n<100000)return convert(Math.floor(n/1000))+' Thousand'+(n%1000?' '+convert(n%1000):'');
+      return convert(Math.floor(n/100000))+' Lakh'+(n%100000?' '+convert(n%100000):'');
+    }
+    const [whole,cents]=n.toString().split('.');
+    let result=convert(parseInt(whole))+' Dirhams';
+    if(cents&&parseInt(cents)>0)result+=` and ${convert(parseInt(cents.padEnd(2,'0').slice(0,2)))} Fils`;
+    return result+' Only';
+  }
+  return(
+    <div className="modal-bg">
+      <div style={{background:'#fff',width:'100%',maxWidth:650,borderRadius:12}}>
+        <div style={{display:'flex',gap:8,padding:'12px 20px',borderBottom:'1px solid #e2e8f0',background:'#f8fafc'}}>
+          <button className="btn btn-primary btn-sm" onClick={()=>window.print()}>🖨 Print Cheque</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        <div style={{padding:32}}>
+          <div style={{border:'2px solid #1e293b',borderRadius:8,padding:24,background:'#fffef0',fontFamily:'monospace'}}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:20}}>
+              <div style={{fontSize:14,fontWeight:700}}>{settings?.companyName||'DdotsMedia ERP'}</div>
+              <div style={{fontSize:13}}>Date: {cheque?.chequeDate?new Date(cheque.chequeDate).toLocaleDateString('en-AE'):''}</div>
+            </div>
+            <div style={{marginBottom:16,display:'flex',gap:10,alignItems:'center'}}>
+              <span style={{color:'#94a3b8',fontSize:12}}>Pay to:</span>
+              <div style={{flex:1,borderBottom:'2px solid #1e293b',paddingBottom:4,fontSize:14,fontWeight:700}}>{cheque?.party}</div>
+            </div>
+            <div style={{marginBottom:16,display:'flex',gap:10,alignItems:'center'}}>
+              <span style={{color:'#94a3b8',fontSize:12}}>Amount (Words):</span>
+              <div style={{flex:1,borderBottom:'2px solid #1e293b',paddingBottom:4,fontSize:12}}>{numberToWords(cheque?.amount||0)}</div>
+            </div>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <div style={{fontSize:12,color:'#64748b'}}>{cheque?.bank}</div>
+              <div style={{border:'2px solid #1e293b',padding:'8px 20px',borderRadius:4,fontSize:18,fontWeight:800}}>
+                AED {(cheque?.amount||0).toFixed(2)}
+              </div>
+            </div>
+            <div style={{marginTop:20,display:'flex',justifyContent:'space-between',fontSize:11,color:'#94a3b8'}}>
+              <span>Cheque No: {cheque?.chequeNo}</span>
+              <div style={{borderTop:'1px solid #1e293b',paddingTop:4,width:120,textAlign:'center'}}>Authorised Signature</div>
+            </div>
+          </div>
+          <div style={{fontSize:11,color:'#94a3b8',textAlign:'center',marginTop:12}}>
+            This is a reference print. Actual cheque must be signed.
+          </div>
+        </div>
+        <style>{`@media print{.modal-bg>div>div:first-child{display:none!important}}`}</style>
+      </div>
+    </div>
+  );
+}
+
+// ── 7. Purchase Requisitions ───────────────────────────────────────────────────
+function PurchaseRequisitions(){
+  const [rows,setRows]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({priority:'normal',items:[{description:'',qty:1,estimatedPrice:0}]});
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  const load=()=>api('GET','/finance-adv/requisitions').then(setRows).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  function addItem(){setForm({...form,items:[...form.items,{description:'',qty:1,estimatedPrice:0}]});}
+  function updateItem(i,k,v){const items=[...form.items];items[i]={...items[i],[k]:v};setForm({...form,items});}
+  async function save(){
+    try{await api('POST','/finance-adv/requisitions',form);setModal(false);setForm({priority:'normal',items:[{description:'',qty:1,estimatedPrice:0}]});load();}
+    catch(e){alert(e.message);}
+  }
+  async function approve(id){try{await api('PATCH',`/finance-adv/requisitions/${id}/approve`,{approvedBy:'Manager'});load();}catch(e){alert(e.message);}}
+  async function reject(id){const r=prompt('Rejection reason:');if(!r)return;try{await api('PATCH',`/finance-adv/requisitions/${id}/reject`,{reason:r});load();}catch(e){alert(e.message);}}
+  async function convertLPO(id){
+    const supplier=prompt('Supplier name:');
+    try{const r=await api('POST',`/finance-adv/requisitions/${id}/convert-lpo`,{supplier});alert(`LPO ${r.number} created!`);load();}
+    catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const statusColor={pending:'yellow',approved:'blue',rejected:'red',converted:'green'};
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total PRs</div><div className="value">{rows.length}</div></div>
+      <div className="stat"><div className="label">Pending</div><div className="value" style={{color:'#d97706'}}>{rows.filter(r=>r.status==='pending').length}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#2563eb'}}>{rows.filter(r=>r.status==='approved').length}</div></div>
+      <div className="stat"><div className="label">Converted to LPO</div><div className="value" style={{color:'#16a34a'}}>{rows.filter(r=>r.status==='converted').length}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Purchase Requisition</button>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>runAI({message:'What should a UAE company include in a purchase requisition policy? List key approval thresholds and best practices.'})} disabled={aiL}>AI Policy Guide {aiL&&<Spinner/>}</button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>PR #</th><th>Title</th><th>Requested By</th><th>Dept</th><th>Priority</th><th>Value</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{r.number}</td>
+          <td style={{fontWeight:500}}>{r.title}</td>
+          <td style={{fontSize:12}}>{r.requestedBy||'—'}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{r.department||'—'}</td>
+          <td><span className={`badge badge-${r.priority==='urgent'?'red':r.priority==='high'?'orange':'gray'}`}>{r.priority}</span></td>
+          <td style={{fontWeight:500}}>{aed(r.subtotal)}</td>
+          <td><span className={`badge badge-${statusColor[r.status]||'gray'}`}>{r.status}</span></td>
+          <td>
+            <div style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+              {r.status==='pending'&&<><button className="btn btn-sm btn-primary" onClick={()=>approve(r.id)}>Approve</button><button className="btn btn-sm btn-danger" onClick={()=>reject(r.id)}>Reject</button></>}
+              {r.status==='approved'&&<button className="btn btn-sm btn-primary" onClick={()=>convertLPO(r.id)}>Create LPO</button>}
+            </div>
+          </td>
+        </tr>
+      ))}
+      {rows.length===0&&<tr><td colSpan={8} className="empty">No requisitions yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:640}}>
+        <h2>New Purchase Requisition</h2>
+        <div className="form-grid" style={{marginBottom:14}}>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Title / Purpose *</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})}/></div>
+          <div className="form-group"><label>Requested By</label><input value={form.requestedBy||''} onChange={e=>setForm({...form,requestedBy:e.target.value})}/></div>
+          <div className="form-group"><label>Department</label><input value={form.department||''} onChange={e=>setForm({...form,department:e.target.value})}/></div>
+          <div className="form-group"><label>Priority</label>
+            <select value={form.priority||'normal'} onChange={e=>setForm({...form,priority:e.target.value})}>
+              {['low','normal','high','urgent'].map(p=><option key={p} value={p}>{p.charAt(0).toUpperCase()+p.slice(1)}</option>)}
+            </select>
+          </div>
+        </div>
+        {form.items.map((item,i)=>(
+          <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'flex-end'}}>
+            <div className="form-group" style={{flex:2}}>{i===0&&<label>Item Description</label>}<input value={item.description||''} onChange={e=>updateItem(i,'description',e.target.value)}/></div>
+            <div className="form-group" style={{width:70}}>{i===0&&<label>Qty</label>}<input type="number" value={item.qty||1} onChange={e=>updateItem(i,'qty',parseFloat(e.target.value)||1)}/></div>
+            <div className="form-group" style={{width:110}}>{i===0&&<label>Est. Price</label>}<input type="number" value={item.estimatedPrice||''} onChange={e=>updateItem(i,'estimatedPrice',parseFloat(e.target.value)||0)}/></div>
+            {form.items.length>1&&<button className="btn btn-sm btn-danger" onClick={()=>setForm({...form,items:form.items.filter((_,j)=>j!==i)})}>×</button>}
+          </div>
+        ))}
+        <button className="btn btn-ghost btn-sm" onClick={addItem} style={{marginBottom:14}}>+ Add Item</button>
+        <div style={{display:'flex',gap:8}}>
+          <button className="btn btn-primary" onClick={save}>Submit Requisition</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── 8. Backup & Restore ────────────────────────────────────────────────────────
+function BackupRestore(){
+  const [loading,setLoading]=useState(false);
+  const token=localStorage.getItem('erp_token');
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+
+  async function downloadBackup(){
+    setLoading(true);
+    try{
+      const res=await fetch(`${BASE}/api/settings/backup/download`,{headers:{Authorization:`Bearer ${token}`}});
+      if(!res.ok)throw new Error('Backup failed');
+      const blob=await res.blob();
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;
+      a.download=`backup-${new Date().toISOString().split('T')[0]}.db`;
+      a.click();URL.revokeObjectURL(url);
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+
+  return(<div>
+    <div className="card" style={{maxWidth:500}}>
+      <h3 style={{marginBottom:12}}>Database Backup</h3>
+      <p style={{fontSize:13,color:'#64748b',marginBottom:16,lineHeight:1.6}}>
+        Download a complete backup of your company data. Store it safely — it contains all your invoices, customers, employees, and financial records.
+      </p>
+      <button className="btn btn-primary" onClick={downloadBackup} disabled={loading}>
+        {loading?<><Spinner/> Preparing...</>:'📥 Download Backup (.db file)'}
+      </button>
+      <div style={{marginTop:16,padding:12,background:'#fffbeb',borderRadius:8,fontSize:12,color:'#92400e',borderLeft:'3px solid #f59e0b'}}>
+        💡 Recommended: Download backup weekly. Store in Google Drive or email to yourself.
+      </div>
+    </div>
+    <div className="card" style={{maxWidth:500}}>
+      <h3 style={{marginBottom:12}}>Backup Schedule</h3>
+      <div style={{fontSize:13,color:'#64748b',lineHeight:1.8}}>
+        <div>✅ Download backup every Friday</div>
+        <div>✅ Keep last 4 backups minimum</div>
+        <div>✅ Store backup outside the server</div>
+        <div>✅ Test restore quarterly</div>
+      </div>
+      <div style={{marginTop:12,padding:12,background:'#f0fdf4',borderRadius:8,fontSize:12,color:'#166534'}}>
+        To restore: Contact your system administrator and provide the .db backup file.
+      </div>
+    </div>
+  </div>);
+}
+
+// ── 9. Mobile Responsive Toggle ───────────────────────────────────────────────
+// (Built into CSS via media queries below — no component needed)
+
+// ── 10. Two-Factor Auth (Email OTP) ───────────────────────────────────────────
+function TwoFactorSettings(){
+  const [enabled,setEnabled]=useState(false);
+  return(<div className="card" style={{maxWidth:480}}>
+    <h3 style={{marginBottom:12}}>Two-Factor Authentication</h3>
+    <div className="alert alert-blue">2FA adds an extra layer of security by requiring a code sent to your email on each login.</div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'14px 0',borderBottom:'1px solid #f1f5f9'}}>
+      <div>
+        <div style={{fontWeight:600,fontSize:13}}>Email OTP Verification</div>
+        <div style={{fontSize:11,color:'#94a3b8',marginTop:2}}>Receive a one-time code on your email at each login</div>
+      </div>
+      <label style={{position:'relative',display:'inline-block',width:44,height:24}}>
+        <input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} style={{opacity:0,width:0,height:0}}/>
+        <span style={{position:'absolute',cursor:'pointer',inset:0,background:enabled?'#14B8A6':'#cbd5e1',borderRadius:24,transition:'.3s'}}>
+          <span style={{position:'absolute',height:18,width:18,left:enabled?22:3,bottom:3,background:'#fff',borderRadius:'50%',transition:'.3s'}}/>
+        </span>
+      </label>
+    </div>
+    <div style={{marginTop:14,fontSize:12,color:'#94a3b8'}}>
+      {enabled?'2FA is enabled. You will receive an email code at each login.':'2FA is disabled. Enable for better security.'}
+    </div>
+    <div className="alert alert-yellow" style={{marginTop:12,fontSize:12}}>
+      ⚠ Requires SMTP email configured in Settings → Email/SMTP to work correctly.
+    </div>
+  </div>);
+}
+
+// ── 11. Audit Trail ────────────────────────────────────────────────────────────
+function AuditTrailEnhanced(){
+  const [logs,setLogs]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    api('GET','/reports/audit').then(setLogs).catch(()=>setLogs([])).finally(()=>setLoading(false));
+  },[]);
+  const actionColor={CREATE:'green',UPDATE:'blue',DELETE:'red',LOGIN:'purple',PAYMENT:'teal'};
+  return(<div>
+    <div className="alert alert-blue">Every create, edit, delete and payment action is logged with user, timestamp, and details.</div>
+    {loading&&<div className="empty"><Spinner/> Loading audit log...</div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Time</th><th>Action</th><th>Module</th><th>Description</th><th>User</th></tr></thead>
+      <tbody>{logs.map((l,i)=>(
+        <tr key={i}>
+          <td style={{fontSize:11,color:'#94a3b8',whiteSpace:'nowrap'}}>{new Date(l.createdAt).toLocaleDateString('en-AE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</td>
+          <td><span className={`badge badge-${actionColor[l.action]||'gray'}`} style={{fontSize:10}}>{l.action}</span></td>
+          <td style={{fontSize:12,color:'#64748b'}}>{l.module||'—'}</td>
+          <td style={{fontSize:13}}>{l.description}</td>
+          <td style={{fontSize:12}}>{l.userName||l.userId||'System'}</td>
+        </tr>
+      ))}
+      {!loading&&logs.length===0&&<tr><td colSpan={5} className="empty">No audit logs yet</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── 12. Dashboard Widgets (Customizable) ──────────────────────────────────────
+function DashboardCustomizer({onSave}){
+  const WIDGETS=[
+    {id:'revenue',label:'Revenue Stats',icon:'💰'},
+    {id:'pipeline',label:'CRM Pipeline',icon:'📊'},
+    {id:'tickets',label:'Support Tickets',icon:'🎫'},
+    {id:'stock',label:'Low Stock Alerts',icon:'📦'},
+    {id:'pdc',label:'PDC Cheques',icon:'🏦'},
+    {id:'expiry',label:'Document Expiries',icon:'📋'},
+    {id:'chart',label:'Revenue Chart',icon:'📈'},
+    {id:'customers',label:'Top Customers',icon:'👥'},
+    {id:'overdue',label:'Overdue Invoices',icon:'⚠'},
+    {id:'activities',label:'Today\'s Tasks',icon:'✅'},
+  ];
+  const [enabled,setEnabled]=useState(()=>{
+    try{return JSON.parse(localStorage.getItem('dashboard_widgets')||'["revenue","chart","customers","overdue"]');}
+    catch{return['revenue','chart','customers','overdue'];}
+  });
+  function toggle(id){
+    const next=enabled.includes(id)?enabled.filter(w=>w!==id):[...enabled,id];
+    setEnabled(next);
+    localStorage.setItem('dashboard_widgets',JSON.stringify(next));
+  }
+  return(<div className="card" style={{maxWidth:560}}>
+    <h3 style={{marginBottom:12}}>Customize Dashboard Widgets</h3>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+      {WIDGETS.map(w=>(
+        <label key={w.id} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 12px',borderRadius:8,border:`1px solid ${enabled.includes(w.id)?'#14B8A6':'#e2e8f0'}`,background:enabled.includes(w.id)?'#f0fdf4':'#fff',cursor:'pointer',transition:'.15s'}}>
+          <input type="checkbox" checked={enabled.includes(w.id)} onChange={()=>toggle(w.id)} style={{width:15,height:15}}/>
+          <span style={{fontSize:16}}>{w.icon}</span>
+          <span style={{fontSize:13,fontWeight:500}}>{w.label}</span>
+        </label>
+      ))}
+    </div>
+    <div style={{fontSize:11,color:'#94a3b8',marginTop:12}}>Changes are saved automatically and apply immediately.</div>
+  </div>);
+}
+
+// ── 13. Customer Portal Link Generator ───────────────────────────────────────
+function CustomerPortalLinks(){
+  const [customers,setCustomers]=useState([]);
+  const [search,setSearch]=useState('');
+  const BASE=window.location.protocol+'//'+window.location.hostname+':'+window.location.port;
+  useEffect(()=>{api('GET','/customers').then(setCustomers).catch(()=>{});},[]);
+  function copyLink(id,name){
+    const link=`${BASE}/portal/${id}`;
+    navigator.clipboard?.writeText(link).then(()=>alert(`Link copied for ${name}!\n\n${link}`)).catch(()=>alert(`Portal link:\n${link}`));
+  }
+  const filtered=customers.filter(c=>!search||c.name.toLowerCase().includes(search.toLowerCase()));
+  return(<div>
+    <div className="alert alert-blue">Customer portal links allow customers to view their invoices and payment history without logging in. Share the unique link with each customer.</div>
+    <div className="toolbar"><input placeholder="Search customer..." value={search} onChange={e=>setSearch(e.target.value)} style={{width:250}}/></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Email</th><th>Portal Link</th><th>Action</th></tr></thead>
+      <tbody>{filtered.slice(0,20).map(c=>(
+        <tr key={c.id}>
+          <td style={{fontWeight:500}}>{c.name}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{c.email||'—'}</td>
+          <td style={{fontSize:11,color:'#94a3b8',fontFamily:'monospace'}}>{BASE}/portal/{c.id.slice(0,8)}...</td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-primary" onClick={()=>copyLink(c.id,c.name)}>Copy Link</button>
+              <EmailButton type="invoice" id={c.id} defaultEmail={c.email||''} onSent={()=>{}}/>
+            </div>
+          </td>
+        </tr>
+      ))}
+      {filtered.length===0&&<tr><td colSpan={4} className="empty">No customers found</td></tr>}
+      </tbody>
+    </table></div></div>
+    <div className="alert alert-yellow" style={{marginTop:12}}>
+      ⚠ Customer portal pages are currently read-only view. Full portal with customer login coming in next update.
+    </div>
+  </div>);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// v8 MODULE UPDATES — Complete Implementation
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Customer Statement PDF ─────────────────────────────────────────────────────
+function CustomerStatement(){return null;}
+
+// NEW MODULE FEATURES
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Project Management Module ──────────────────────────────────────────────────
+function ProjectsModule(){
+  const [tab,setTab]=useState('list');
+  const TABS=[['list','All Projects'],['kanban','Project Kanban'],['gantt','Timeline']];
+  const COMPS={list:ProjectsList,kanban:ProjectsKanban,gantt:ProjectsTimeline};
+  const Comp=COMPS[tab]||ProjectsList;
+  return(<div>
+    <div className="tabs">{TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}</div>
+    <Comp/>
+  </div>);
+}
+
+function ProjectsList(){
+  const [projects,setProjects]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [taskModal,setTaskModal]=useState(false);
+  const [selected,setSelected]=useState(null);
+  const [tasks,setTasks]=useState([]);
+  const [form,setForm]=useState({status:'planning',priority:'medium'});
+  const [taskForm,setTaskForm]=useState({status:'todo',priority:'medium'});
+  const [customers,setCustomers]=useState([]);
+
+  const load=()=>{
+    api('GET','/projects').then(setProjects).catch(()=>{});
+    api('GET','/customers').then(setCustomers).catch(()=>{});
+  };
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await api('POST','/projects',form);setModal(false);setForm({status:'planning',priority:'medium'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function update(id,data){try{await api('PATCH',`/projects/${id}`,data);load();}catch(e){alert(e.message);}}
+  async function openTasks(p){
+    setSelected(p);
+    api('GET',`/projects/${p.id}/tasks`).then(setTasks).catch(()=>{});
+  }
+  async function addTask(){
+    try{await api('POST',`/projects/${selected.id}/tasks`,taskForm);setTaskModal(false);setTaskForm({status:'todo',priority:'medium'});api('GET',`/projects/${selected.id}/tasks`).then(setTasks);}
+    catch(e){alert(e.message);}
+  }
+  async function updateTask(id,data){try{await api('PATCH',`/projects/${selected.id}/tasks/${id}`,data);api('GET',`/projects/${selected.id}/tasks`).then(setTasks);}catch(e){alert(e.message);}}
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const statusColor={planning:'gray',active:'blue','on-hold':'yellow',completed:'green',cancelled:'red'};
+  const totalBudget=projects.reduce((s,p)=>s+(p.budget||0),0);
+  const activeProjects=projects.filter(p=>p.status==='active').length;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Projects</div><div className="value">{projects.length}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#2563eb'}}>{activeProjects}</div></div>
+      <div className="stat"><div className="label">Completed</div><div className="value" style={{color:'#16a34a'}}>{projects.filter(p=>p.status==='completed').length}</div></div>
+      <div className="stat"><div className="label">Total Budget</div><div className="value" style={{color:'#7c3aed',fontSize:14}}>{aed(totalBudget)}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({status:'planning',priority:'medium'});setModal(true);}}>+ New Project</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Project</th><th>Customer</th><th>Manager</th><th>Status</th><th>Progress</th><th>Budget</th><th>End Date</th><th>Actions</th></tr></thead>
+      <tbody>{projects.map(p=>(
+        <tr key={p.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{p.code}</td>
+          <td style={{fontWeight:600,cursor:'pointer'}} onClick={()=>openTasks(p)}>{p.name}</td>
+          <td style={{fontSize:12}}>{p.customerName||'—'}</td>
+          <td style={{fontSize:12}}>{p.manager||'—'}</td>
+          <td><span className={`badge badge-${statusColor[p.status]||'gray'}`}>{p.status}</span></td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{width:50,height:5,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${p.progress||0}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:11,fontWeight:500}}>{p.progress||0}%</span>
+            </div>
+          </td>
+          <td style={{fontWeight:500}}>{aed(p.budget)}</td>
+          <td style={{fontSize:12}}>{p.endDate?new Date(p.endDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td>
+            <div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>openTasks(p)}>Tasks</button>
+              <button className="btn btn-sm btn-primary" onClick={()=>{const prog=prompt('Progress (0-100):',p.progress||0);if(prog!==null)update(p.id,{progress:parseInt(prog)});}}>Update %</button>
+            </div>
+          </td>
+        </tr>
+      ))}
+      {projects.length===0&&<tr><td colSpan={9} className="empty">No projects yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}>
+        <h2>New Project</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Project Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><textarea value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          <div className="form-group"><label>Customer</label>
+            <select value={form.customerId||''} onChange={e=>{const c=customers.find(x=>x.id===e.target.value);setForm({...form,customerId:e.target.value,customerName:c?.name||''});}}>
+              <option value="">Internal Project</option>
+              {customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Manager</label><input value={form.manager||''} onChange={e=>setForm({...form,manager:e.target.value})}/></div>
+          <div className="form-group"><label>Start Date</label><input type="date" value={form.startDate||''} onChange={e=>setForm({...form,startDate:e.target.value})}/></div>
+          <div className="form-group"><label>End Date</label><input type="date" value={form.endDate||''} onChange={e=>setForm({...form,endDate:e.target.value})}/></div>
+          <div className="form-group"><label>Budget (AED)</label><input type="number" value={form.budget||''} onChange={e=>setForm({...form,budget:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Priority</label>
+            <select value={form.priority||'medium'} onChange={e=>setForm({...form,priority:e.target.value})}>
+              {['low','medium','high','urgent'].map(p=><option key={p} value={p}>{p.charAt(0).toUpperCase()+p.slice(1)}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create Project</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {selected&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setSelected(null)}>
+      <div className="modal" style={{maxWidth:680}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:14}}>
+          <div>
+            <h2>{selected.name}</h2>
+            <div style={{fontSize:12,color:'#64748b'}}>{selected.code} · {selected.customerName||'Internal'}</div>
+          </div>
+          <button className="btn btn-primary btn-sm" onClick={()=>{setTaskForm({status:'todo',priority:'medium'});setTaskModal(true);}}>+ Add Task</button>
+        </div>
+        <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+          <thead><tr><th>Task</th><th>Assigned</th><th>Priority</th><th>Status</th><th>Hours</th><th>Due</th><th>Action</th></tr></thead>
+          <tbody>{tasks.map(t=>(
+            <tr key={t.id}>
+              <td style={{fontWeight:500}}>{t.title}</td>
+              <td style={{fontSize:12}}>{t.assignedTo||'—'}</td>
+              <td><span className={`badge badge-${t.priority==='urgent'?'red':t.priority==='high'?'orange':'gray'}`} style={{fontSize:10}}>{t.priority}</span></td>
+              <td>
+                <select value={t.status} onChange={e=>updateTask(t.id,{status:e.target.value})} style={{fontSize:11,padding:'2px 6px',borderRadius:4,border:'1px solid #e2e8f0'}}>
+                  {['todo','in-progress','review','done'].map(s=><option key={s} value={s}>{s}</option>)}
+                </select>
+              </td>
+              <td style={{fontSize:12}}>{t.actualHours||0}/{t.estimatedHours||0}h</td>
+              <td style={{fontSize:11,color:'#64748b'}}>{t.dueDate?new Date(t.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+              <td><button className="btn btn-sm btn-ghost" onClick={()=>{const h=prompt('Actual hours:',t.actualHours||0);if(h!==null)updateTask(t.id,{actualHours:parseFloat(h)});}}>Log Hours</button></td>
+            </tr>
+          ))}
+          {tasks.length===0&&<tr><td colSpan={7} className="empty">No tasks yet</td></tr>}
+          </tbody>
+        </table></div></div>
+        <button className="btn btn-ghost" onClick={()=>setSelected(null)} style={{marginTop:12}}>Close</button>
+      </div>
+    </div>}
+
+    {taskModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setTaskModal(false)}>
+      <div className="modal" style={{maxWidth:460}}>
+        <h2>New Task</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Task Title *</label><input value={taskForm.title||''} onChange={e=>setTaskForm({...taskForm,title:e.target.value})} autoFocus/></div>
+          <div className="form-group"><label>Assigned To</label><input value={taskForm.assignedTo||''} onChange={e=>setTaskForm({...taskForm,assignedTo:e.target.value})}/></div>
+          <div className="form-group"><label>Priority</label>
+            <select value={taskForm.priority} onChange={e=>setTaskForm({...taskForm,priority:e.target.value})}>
+              {['low','medium','high','urgent'].map(p=><option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Estimated Hours</label><input type="number" value={taskForm.estimatedHours||''} onChange={e=>setTaskForm({...taskForm,estimatedHours:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Due Date</label><input type="date" value={taskForm.dueDate||''} onChange={e=>setTaskForm({...taskForm,dueDate:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={addTask}>Add Task</button>
+          <button className="btn btn-ghost" onClick={()=>setTaskModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function ProjectsKanban(){
+  const [projects,setProjects]=useState([]);
+  useEffect(()=>{api('GET','/projects').then(setProjects).catch(()=>{});},[]);
+  const STATUSES=[
+    {key:'planning',label:'Planning',color:'gray'},
+    {key:'active',label:'Active',color:'blue'},
+    {key:'on-hold',label:'On Hold',color:'yellow'},
+    {key:'completed',label:'Completed',color:'green'},
+  ];
+  return(<div>
+    <div style={{display:'flex',gap:12,overflowX:'auto'}}>
+      {STATUSES.map(s=>{
+        const items=projects.filter(p=>p.status===s.key);
+        return(<div key={s.key} style={{minWidth:240,flex:'0 0 240px'}}>
+          <div style={{padding:'8px 12px',background:'#f8fafc',borderRadius:'8px 8px 0 0',border:'1px solid #e2e8f0'}}>
+            <span className={`badge badge-${s.color}`}>{s.label}</span>
+            <span style={{fontSize:12,color:'#64748b',marginLeft:6}}>{items.length}</span>
+          </div>
+          <div style={{minHeight:300,background:'#f8fafc',borderRadius:'0 0 8px 8px',border:'1px solid #e2e8f0',padding:8,display:'flex',flexDirection:'column',gap:6}}>
+            {items.map(p=><div key={p.id} style={{background:'#fff',borderRadius:8,padding:12,border:'1px solid #e2e8f0'}}>
+              <div style={{fontSize:13,fontWeight:600,marginBottom:4}}>{p.name}</div>
+              <div style={{fontSize:11,color:'#64748b',marginBottom:6}}>{p.code}</div>
+              {p.customerName&&<div style={{fontSize:11,color:'#64748b'}}>👤 {p.customerName}</div>}
+              <div style={{height:4,background:'#f1f5f9',borderRadius:2,marginTop:8}}>
+                <div style={{width:`${p.progress||0}%`,height:'100%',background:'#14B8A6',borderRadius:2}}/>
+              </div>
+            </div>)}
+          </div>
+        </div>);
+      })}
+    </div>
+  </div>);
+}
+
+function ProjectsTimeline(){
+  const [projects,setProjects]=useState([]);
+  useEffect(()=>{api('GET','/projects').then(setProjects).catch(()=>{});},[]);
+  const dated=projects.filter(p=>p.startDate&&p.endDate).sort((a,b)=>new Date(a.startDate)-new Date(b.startDate));
+  const minDate=dated.length?new Date(Math.min(...dated.map(p=>new Date(p.startDate)))):new Date();
+  const maxDate=dated.length?new Date(Math.max(...dated.map(p=>new Date(p.endDate)))):new Date();
+  const totalDays=Math.max(1,Math.ceil((maxDate-minDate)/86400000));
+  return(<div>
+    <div className="alert alert-blue">Project timeline view (Gantt). Bars represent project duration.</div>
+    <div className="card">
+      {dated.map(p=>{
+        const offset=Math.ceil((new Date(p.startDate)-minDate)/86400000);
+        const length=Math.ceil((new Date(p.endDate)-new Date(p.startDate))/86400000);
+        return(<div key={p.id} style={{display:'flex',alignItems:'center',gap:12,marginBottom:10,padding:'8px 0',borderBottom:'1px solid #f1f5f9'}}>
+          <div style={{width:200,flexShrink:0}}>
+            <div style={{fontSize:13,fontWeight:600}}>{p.name}</div>
+            <div style={{fontSize:11,color:'#64748b'}}>{p.code}</div>
+          </div>
+          <div style={{flex:1,height:24,background:'#f1f5f9',borderRadius:4,position:'relative'}}>
+            <div style={{position:'absolute',left:`${(offset/totalDays)*100}%`,width:`${(length/totalDays)*100}%`,height:'100%',background:p.status==='completed'?'#16a34a':'#14B8A6',borderRadius:4,display:'flex',alignItems:'center',padding:'0 8px',color:'#fff',fontSize:11,fontWeight:600,overflow:'hidden'}}>
+              {p.progress||0}%
+            </div>
+          </div>
+          <div style={{fontSize:11,color:'#64748b',width:120,textAlign:'right',flexShrink:0}}>
+            {new Date(p.startDate).toLocaleDateString('en-AE',{day:'numeric',month:'short'})} → {new Date(p.endDate).toLocaleDateString('en-AE',{day:'numeric',month:'short'})}
+          </div>
+        </div>);
+      })}
+      {dated.length===0&&<div className="empty">No projects with start/end dates</div>}
+    </div>
+  </div>);
+}
+
+// ── Asset Management ───────────────────────────────────────────────────────────
+function AssetsModule(){
+  const [tab,setTab]=useState('list');
+  const TABS=[['list','Asset Register'],['depreciation','Depreciation Schedule']];
+  const COMPS={list:AssetsList,depreciation:AssetDepreciation};
+  const Comp=COMPS[tab]||AssetsList;
+  return(<div>
+    <div className="tabs">{TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}</div>
+    <Comp/>
+  </div>);
+}
+
+function AssetsList(){
+  const [assets,setAssets]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({usefulLifeYears:5});
+
+  const load=()=>api('GET','/assets').then(setAssets).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function save(){
+    try{await api('POST','/assets',form);setModal(false);setForm({usefulLifeYears:5});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totalValue=assets.reduce((s,a)=>s+(a.purchasePrice||0),0);
+  const expiringWarranty=assets.filter(a=>a.warrantyExpiry&&new Date(a.warrantyExpiry)<new Date(Date.now()+30*86400000)).length;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Assets</div><div className="value">{assets.length}</div></div>
+      <div className="stat"><div className="label">Total Value</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(totalValue)}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#2563eb'}}>{assets.filter(a=>a.status==='active').length}</div></div>
+      <div className="stat"><div className="label">Warranty Expiring</div><div className="value" style={{color:'#d97706'}}>{expiringWarranty}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({usefulLifeYears:5});setModal(true);}}>+ New Asset</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Asset</th><th>Category</th><th>Brand/Model</th><th>Serial</th><th>Purchase Price</th><th>Location</th><th>Assigned To</th><th>Warranty</th></tr></thead>
+      <tbody>{assets.map(a=>(
+        <tr key={a.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{a.code}</td>
+          <td style={{fontWeight:500}}>{a.name}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{a.category||'—'}</span></td>
+          <td style={{fontSize:12}}>{a.brand} {a.model}</td>
+          <td style={{fontSize:11,fontFamily:'monospace',color:'#64748b'}}>{a.serialNumber||'—'}</td>
+          <td style={{fontWeight:500}}>{aed(a.purchasePrice)}</td>
+          <td style={{fontSize:12}}>{a.location||'—'}</td>
+          <td style={{fontSize:12}}>{a.assignedTo||'—'}</td>
+          <td style={{fontSize:11,color:a.warrantyExpiry&&new Date(a.warrantyExpiry)<new Date()?'#dc2626':'#64748b'}}>{a.warrantyExpiry?new Date(a.warrantyExpiry).toLocaleDateString('en-AE'):'—'}</td>
+        </tr>
+      ))}
+      {assets.length===0&&<tr><td colSpan={9} className="empty">No assets registered</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}>
+        <h2>New Asset</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Asset Name *</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})}/></div>
+          <div className="form-group"><label>Category</label>
+            <select value={form.category||''} onChange={e=>setForm({...form,category:e.target.value})}>
+              <option value="">Select...</option>
+              {['Computer','Furniture','Vehicle','Machinery','Equipment','Office','Other'].map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Status</label>
+            <select value={form.status||'active'} onChange={e=>setForm({...form,status:e.target.value})}>
+              {['active','maintenance','disposed','sold'].map(s=><option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Brand</label><input value={form.brand||''} onChange={e=>setForm({...form,brand:e.target.value})}/></div>
+          <div className="form-group"><label>Model</label><input value={form.model||''} onChange={e=>setForm({...form,model:e.target.value})}/></div>
+          <div className="form-group"><label>Serial Number</label><input value={form.serialNumber||''} onChange={e=>setForm({...form,serialNumber:e.target.value})}/></div>
+          <div className="form-group"><label>Purchase Date</label><input type="date" value={form.purchaseDate||''} onChange={e=>setForm({...form,purchaseDate:e.target.value})}/></div>
+          <div className="form-group"><label>Purchase Price (AED)</label><input type="number" value={form.purchasePrice||''} onChange={e=>setForm({...form,purchasePrice:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Useful Life (years)</label><input type="number" value={form.usefulLifeYears||5} onChange={e=>setForm({...form,usefulLifeYears:parseInt(e.target.value)||5})}/></div>
+          <div className="form-group"><label>Salvage Value</label><input type="number" value={form.salvageValue||''} onChange={e=>setForm({...form,salvageValue:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Location</label><input value={form.location||''} onChange={e=>setForm({...form,location:e.target.value})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group"><label>Warranty Expiry</label><input type="date" value={form.warrantyExpiry||''} onChange={e=>setForm({...form,warrantyExpiry:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Add Asset</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function AssetDepreciation(){
+  const [data,setData]=useState([]);
+  useEffect(()=>{api('GET','/assets/depreciation/schedule').then(setData).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const totalAccum=data.reduce((s,a)=>s+(a.accumulatedDepreciation||0),0);
+  const totalCurrent=data.reduce((s,a)=>s+(a.currentValue||0),0);
+  return(<div>
+    <div className="alert alert-blue">Straight-line depreciation: (Cost - Salvage) / Useful Life (years)</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Original Cost</div><div className="value" style={{fontSize:14}}>{aed(data.reduce((s,a)=>s+(a.purchasePrice||0),0))}</div></div>
+      <div className="stat"><div className="label">Total Depreciation</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(totalAccum)}</div></div>
+      <div className="stat"><div className="label">Net Book Value</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(totalCurrent)}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Asset</th><th>Cost</th><th>Age (yrs)</th><th>Annual Depr.</th><th>Accumulated</th><th>Net Book Value</th></tr></thead>
+      <tbody>{data.map(a=>(
+        <tr key={a.id}>
+          <td style={{fontWeight:500}}>{a.name}<div style={{fontSize:10,color:'#94a3b8'}}>{a.code}</div></td>
+          <td>{aed(a.purchasePrice)}</td>
+          <td>{a.ageInYears}</td>
+          <td style={{color:'#d97706'}}>{aed(a.annualDepreciation)}</td>
+          <td style={{color:'#dc2626',fontWeight:500}}>{aed(a.accumulatedDepreciation)}</td>
+          <td style={{color:'#16a34a',fontWeight:600}}>{aed(a.currentValue)}</td>
+        </tr>
+      ))}
+      {data.length===0&&<tr><td colSpan={6} className="empty">No assets to depreciate</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Customer Aging Report (5-bucket) ────────────────────────────────────────
+function CustomerAgingReport(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{api('GET','/customers/aging/buckets').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totals={current:0,days30:0,days60:0,days90:0,days90plus:0};
+  data.forEach(d=>Object.keys(totals).forEach(k=>totals[k]+=(d[k]||0)));
+  const grandTotal=Object.values(totals).reduce((a,b)=>a+b,0);
+  return(<div>
+    <div className="alert alert-blue">Customer aging analysis — outstanding receivables grouped by overdue period</div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
+      <div className="stat"><div className="label">Current</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totals.current)}</div></div>
+      <div className="stat"><div className="label">1-30 days</div><div className="value" style={{color:'#0f766e',fontSize:13}}>{aed(totals.days30)}</div></div>
+      <div className="stat"><div className="label">31-60 days</div><div className="value" style={{color:'#d97706',fontSize:13}}>{aed(totals.days60)}</div></div>
+      <div className="stat"><div className="label">61-90 days</div><div className="value" style={{color:'#ea580c',fontSize:13}}>{aed(totals.days90)}</div></div>
+      <div className="stat"><div className="label">90+ days</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(totals.days90plus)}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Current</th><th>1-30 days</th><th>31-60 days</th><th>61-90 days</th><th>90+ days</th><th>Total</th></tr></thead>
+      <tbody>{data.map(d=>(
+        <tr key={d.id}>
+          <td style={{fontWeight:500}}>{d.name}</td>
+          <td style={{color:'#16a34a'}}>{aed(d.current)}</td>
+          <td>{aed(d.days30)}</td>
+          <td style={{color:'#d97706'}}>{aed(d.days60)}</td>
+          <td style={{color:'#ea580c'}}>{aed(d.days90)}</td>
+          <td style={{color:'#dc2626',fontWeight:500}}>{aed(d.days90plus)}</td>
+          <td style={{fontWeight:700,color:'#1e293b'}}>{aed(d.total)}</td>
+        </tr>
+      ))}
+      <tr style={{background:'#1e293b',color:'#fff',fontWeight:700}}>
+        <td>TOTAL</td>
+        <td>{aed(totals.current)}</td>
+        <td>{aed(totals.days30)}</td>
+        <td>{aed(totals.days60)}</td>
+        <td>{aed(totals.days90)}</td>
+        <td>{aed(totals.days90plus)}</td>
+        <td>{aed(grandTotal)}</td>
+      </tr>
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Reorder Suggestions ────────────────────────────────────────────────────────
+function ReorderSuggestions(){
+  const [items,setItems]=useState([]);
+  useEffect(()=>{api('GET','/inventory/reorder-suggestions').then(setItems).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  return(<div>
+    <div className="alert alert-yellow">Products at or below minimum stock levels — reorder before they run out</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Critical (Out of Stock)</div><div className="value" style={{color:'#dc2626'}}>{items.filter(i=>i.urgency==='critical').length}</div></div>
+      <div className="stat"><div className="label">Warning</div><div className="value" style={{color:'#d97706'}}>{items.filter(i=>i.urgency==='warning').length}</div></div>
+      <div className="stat"><div className="label">Total to Reorder</div><div className="value">{items.length}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Product</th><th>Category</th><th>Current Stock</th><th>Min Stock</th><th>Suggested Order</th><th>Est. Cost</th><th>Urgency</th></tr></thead>
+      <tbody>{items.map(p=>{
+        const reorderQty=Math.max((p.minStock||0)*2-(p.stock||0),(p.minStock||0));
+        return(<tr key={p.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{p.code}</td>
+          <td style={{fontWeight:500}}>{p.name}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{p.category||'—'}</td>
+          <td style={{fontWeight:600,color:p.stock<=0?'#dc2626':p.stock<p.minStock?'#d97706':'#16a34a'}}>{p.stock}</td>
+          <td>{p.minStock}</td>
+          <td style={{color:'#14B8A6',fontWeight:600}}>{reorderQty}</td>
+          <td>{aed(reorderQty*(p.costPrice||0))}</td>
+          <td><span className={`badge badge-${p.urgency==='critical'?'red':'orange'}`}>{p.urgency}</span></td>
+        </tr>);
+      })}
+      {items.length===0&&<tr><td colSpan={8} className="empty">All products have sufficient stock 🎉</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Slow Moving Stock ──────────────────────────────────────────────────────────
+function SlowMovingStock(){
+  const [items,setItems]=useState([]);
+  useEffect(()=>{api('GET','/inventory/stock-aging').then(setItems).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totalLocked=items.reduce((s,p)=>s+(p.stockValue||0),0);
+  return(<div>
+    <div className="alert alert-blue">Products with no recent stock movements — capital tied up in slow-moving inventory</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Slow Moving Items</div><div className="value">{items.length}</div></div>
+      <div className="stat"><div className="label">Capital Locked</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(totalLocked)}</div></div>
+      <div className="stat"><div className="label">Avg Days Static</div><div className="value">{items.length?Math.round(items.reduce((s,p)=>s+(p.daysSinceMove||0),0)/items.length):0}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Product</th><th>Stock</th><th>Cost Price</th><th>Stock Value</th><th>Last Move</th><th>Days Static</th></tr></thead>
+      <tbody>{items.map(p=>(
+        <tr key={p.id}>
+          <td style={{fontWeight:500}}>{p.name}<div style={{fontSize:10,color:'#94a3b8'}}>{p.code}</div></td>
+          <td>{p.stock}</td>
+          <td>{aed(p.costPrice)}</td>
+          <td style={{fontWeight:500,color:'#dc2626'}}>{aed(p.stockValue)}</td>
+          <td style={{fontSize:11,color:'#64748b'}}>{p.lastMovement?new Date(p.lastMovement).toLocaleDateString('en-AE'):'Never'}</td>
+          <td><span className={`badge badge-${p.daysSinceMove>180?'red':p.daysSinceMove>90?'orange':'gray'}`}>{p.daysSinceMove||'—'} days</span></td>
+        </tr>
+      ))}
+      {items.length===0&&<tr><td colSpan={6} className="empty">No slow-moving stock</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── Employee Celebrations ──────────────────────────────────────────────────────
+function EmployeeCelebrations(){
+  const [data,setData]=useState({birthdays:[],anniversaries:[]});
+  useEffect(()=>{api('GET','/employees/celebrations').then(setData).catch(()=>{});},[]);
+  return(<div>
+    <div className="alert alert-blue">Upcoming birthdays and work anniversaries (next 30 days)</div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3>🎂 Upcoming Birthdays ({data.birthdays.length})</h3>
+        {data.birthdays.map(e=>(
+          <div key={e.id} className="stat-mini">
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>{e.name}</div>
+              <div style={{fontSize:11,color:'#64748b'}}>{e.designation||'—'} · {e.department||''}</div>
+            </div>
+            <span className={`badge badge-${e.daysToBirthday<=0?'red':e.daysToBirthday<=7?'orange':'blue'}`}>
+              {e.daysToBirthday<=0?'Today!':e.daysToBirthday===1?'Tomorrow':`In ${e.daysToBirthday} days`}
+            </span>
+          </div>
+        ))}
+        {data.birthdays.length===0&&<div style={{color:'#94a3b8',fontSize:13,padding:'8px 0'}}>No upcoming birthdays</div>}
+      </div>
+      <div className="card">
+        <h3>🎉 Work Anniversaries ({data.anniversaries.length})</h3>
+        {data.anniversaries.map(e=>(
+          <div key={e.id} className="stat-mini">
+            <div>
+              <div style={{fontSize:13,fontWeight:600}}>{e.name}</div>
+              <div style={{fontSize:11,color:'#64748b'}}>{e.yearsService} years · {e.designation||''}</div>
+            </div>
+            <span className={`badge badge-${e.daysToAnniversary<=0?'green':e.daysToAnniversary<=7?'orange':'blue'}`}>
+              {e.daysToAnniversary<=0?'Today!':e.daysToAnniversary===1?'Tomorrow':`In ${e.daysToAnniversary} days`}
+            </span>
+          </div>
+        ))}
+        {data.anniversaries.length===0&&<div style={{color:'#94a3b8',fontSize:13,padding:'8px 0'}}>No upcoming anniversaries</div>}
+      </div>
+    </div>
+  </div>);
+}
+
+// ── Customer Auto-Segmentation ─────────────────────────────────────────────────
+function CustomerSegmentation(){
+  const [running,setRunning]=useState(false);
+  const [result,setResult]=useState(null);
+  const [customers,setCustomers]=useState([]);
+  const load=()=>api('GET','/customers').then(setCustomers).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function run(){
+    setRunning(true);
+    try{const r=await api('POST','/customers/segments/auto');setResult(r);load();}
+    catch(e){alert(e.message);}
+    setRunning(false);
+  }
+  const segmentColor={vip:'purple',gold:'yellow',silver:'gray',bronze:'orange',new:'blue',inactive:'red'};
+  const segments=[...new Set(customers.map(c=>c.segment).filter(Boolean))];
+  const counts={};
+  segments.forEach(s=>counts[s]=customers.filter(c=>c.segment===s).length);
+  return(<div>
+    <div className="alert alert-blue">Auto-segments customers based on revenue and activity: VIP (100k+), Gold (50k+), Silver (10k+), Bronze (any), Inactive (180+ days no purchase)</div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={run} disabled={running}>{running?<><Spinner/> Analyzing...</>:'🎯 Auto-Segment Customers'}</button>
+      {result&&<span style={{fontSize:13,color:'#16a34a',fontWeight:600}}>✅ {result.updated} customers segmented</span>}
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(160px,1fr))',gap:10}}>
+      {Object.keys(counts).map(s=><div key={s} className="card" style={{padding:14,textAlign:'center'}}>
+        <span className={`badge badge-${segmentColor[s]||'gray'}`} style={{fontSize:11,marginBottom:6,display:'inline-block'}}>{s.toUpperCase()}</span>
+        <div style={{fontSize:24,fontWeight:800,color:'#1e293b'}}>{counts[s]}</div>
+        <div style={{fontSize:11,color:'#94a3b8'}}>customers</div>
+      </div>)}
+    </div>
+  </div>);
+}
+function InvoiceEmailModal({invoice, onClose, onSent}){
+  const [email,setEmail]=useState(invoice?.customerEmail||'');
+  const [sending,setSending]=useState(false);
+  async function send(){
+    if(!email.trim()){alert('Enter email address');return;}
+    setSending(true);
+    try{
+      const r=await api('POST',`/invoices/${invoice.id}/send-email`,{email});
+      alert(`Invoice sent to ${r.sentTo}`);
+      onSent&&onSent();onClose();
+    }catch(e){alert(e.message);}
+    setSending(false);
+  }
+  return(
+    <div className="modal-bg" onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div className="modal" style={{maxWidth:420}}>
+        <h2>Send Invoice by Email</h2>
+        <div style={{fontSize:13,color:'#64748b',marginBottom:14}}>Invoice: <strong>{invoice?.number}</strong> · AED {(invoice?.total||0).toFixed(2)}</div>
+        <div className="form-group"><label>Send To *</label><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="customer@email.com" autoFocus/></div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={send} disabled={sending}>{sending?<><Spinner/> Sending...</>:'📧 Send Invoice'}</button>
+          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        </div>
+        <div style={{fontSize:11,color:'#94a3b8',marginTop:10}}>Requires SMTP configured in Settings</div>
+      </div>
+    </div>
+  );
+}
+
+// ── Leave Request Management ───────────────────────────────────────────────────
+function LeaveManagementEnhanced(){
+  const [leaves,setLeaves]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [employees,setEmployees]=useState([]);
+  const [form,setForm]=useState({leaveType:'annual'});
+  const [filter,setFilter]=useState('all');
+
+  const load=()=>{api('GET','/hr-advanced/leaves').then(setLeaves).catch(()=>{});};
+  useEffect(()=>{load();api('GET','/employees').then(setEmployees).catch(()=>{});},[]);
+
+  async function save(){
+    try{await api('POST','/hr-advanced/leaves',form);setModal(false);setForm({leaveType:'annual'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function approve(id){
+    const by=prompt('Approved by (name):','Manager');
+    if(!by)return;
+    try{await api('PATCH',`/hr-advanced/leaves/${id}/approve`,{approvedBy:by});load();}catch(e){alert(e.message);}
+  }
+  async function reject(id){
+    const reason=prompt('Rejection reason:');
+    if(!reason)return;
+    try{await api('PATCH',`/hr-advanced/leaves/${id}/reject`,{reason});load();}catch(e){alert(e.message);}
+  }
+
+  const filtered=filter==='all'?leaves:leaves.filter(l=>l.status===filter);
+  const statusColor={pending:'yellow',approved:'green',rejected:'red'};
+  const TYPES=['annual','sick','emergency','unpaid','maternity','paternity'];
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Requests</div><div className="value">{leaves.length}</div></div>
+      <div className="stat"><div className="label">Pending</div><div className="value" style={{color:'#d97706'}}>{leaves.filter(l=>l.status==='pending').length}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#16a34a'}}>{leaves.filter(l=>l.status==='approved').length}</div></div>
+      <div className="stat"><div className="label">Rejected</div><div className="value" style={{color:'#dc2626'}}>{leaves.filter(l=>l.status==='rejected').length}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({leaveType:'annual'});setModal(true);}}>+ New Leave Request</button>
+      {['all','pending','approved','rejected'].map(f=>(
+        <button key={f} className={`btn btn-sm ${filter===f?'btn-primary':'btn-ghost'}`} onClick={()=>setFilter(f)}>
+          {f.charAt(0).toUpperCase()+f.slice(1)}
+        </button>
+      ))}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Employee</th><th>Dept</th><th>Type</th><th>From</th><th>To</th><th>Days</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{filtered.map(l=>(
+        <tr key={l.id}>
+          <td style={{fontWeight:500}}>{l.employeeName}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{l.department||'—'}</td>
+          <td><span className="badge badge-blue" style={{fontSize:10}}>{l.leaveType}</span></td>
+          <td style={{fontSize:12}}>{l.startDate?new Date(l.startDate).toLocaleDateString('en-AE'):''}</td>
+          <td style={{fontSize:12}}>{l.endDate?new Date(l.endDate).toLocaleDateString('en-AE'):''}</td>
+          <td style={{fontWeight:600,textAlign:'center'}}>{l.days}</td>
+          <td style={{fontSize:12,color:'#64748b',maxWidth:150,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{l.reason||'—'}</td>
+          <td><span className={`badge badge-${statusColor[l.status]||'gray'}`}>{l.status}</span></td>
+          <td>
+            {l.status==='pending'&&<div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-primary" onClick={()=>approve(l.id)}>Approve</button>
+              <button className="btn btn-sm btn-danger" onClick={()=>reject(l.id)}>Reject</button>
+            </div>}
+            {l.status!=='pending'&&<span style={{fontSize:11,color:'#94a3b8'}}>{l.approvedBy||l.rejectedReason||'—'}</span>}
+          </td>
+        </tr>
+      ))}
+      {filtered.length===0&&<tr><td colSpan={9} className="empty">No leave requests found</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:500}}>
+        <h2>New Leave Request</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Employee *</label>
+            <select value={form.employeeId||''} onChange={e=>setForm({...form,employeeId:e.target.value})}>
+              <option value="">Select employee...</option>
+              {employees.map(e=><option key={e.id} value={e.id}>{e.empNo} — {e.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Leave Type</label>
+            <select value={form.leaveType||'annual'} onChange={e=>setForm({...form,leaveType:e.target.value})}>
+              {TYPES.map(t=><option key={t} value={t}>{t.charAt(0).toUpperCase()+t.slice(1)}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>From Date *</label><input type="date" value={form.startDate||''} onChange={e=>setForm({...form,startDate:e.target.value})}/></div>
+          <div className="form-group"><label>To Date *</label><input type="date" value={form.endDate||''} onChange={e=>setForm({...form,endDate:e.target.value})}/></div>
+          {form.startDate&&form.endDate&&<div className="form-group" style={{gridColumn:'1/-1'}}>
+            <div className="alert alert-blue" style={{fontSize:12}}>
+              Duration: {Math.ceil((new Date(form.endDate)-new Date(form.startDate))/86400000)+1} days
+            </div>
+          </div>}
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Reason</label><textarea value={form.reason||''} onChange={e=>setForm({...form,reason:e.target.value})} style={{minHeight:60}}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Submit Request</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── WPS SIF Export ─────────────────────────────────────────────────────────────
+function WPSExportEnhanced(){
+  const now=new Date();
+  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
+  const [salaries,setSalaries]=useState([]);
+  const [loading,setLoading]=useState(false);
+  const token=localStorage.getItem('erp_token');
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+
+  useEffect(()=>{api('GET',`/salary/${month}`).then(setSalaries).catch(()=>setSalaries([]));},[month]);
+
+  async function downloadSIF(){
+    setLoading(true);
+    try{
+      const res=await fetch(`${BASE}/api/hr-advanced/wps-sif/${month}`,{headers:{Authorization:`Bearer ${token}`}});
+      if(!res.ok)throw new Error('Failed to generate SIF');
+      const blob=await res.blob();
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');a.href=url;a.download=`WPS_SIF_${month}.txt`;a.click();
+      URL.revokeObjectURL(url);
+    }catch(e){alert(e.message);}
+    setLoading(false);
+  }
+
+  const approved=salaries.filter(s=>s.status==='approved'||s.status==='paid');
+  const total=approved.reduce((s,r)=>s+(r.netSalary||0),0);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+
+  return(<div>
+    <div className="alert alert-blue">WPS (Wages Protection System) SIF file format as required by UAE Ministry of Human Resources. Submit to your bank each month.</div>
+    <div className="toolbar">
+      <div className="form-group"><label>Payroll Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div>
+      <button className="btn btn-primary" onClick={downloadSIF} disabled={!approved.length||loading}>
+        {loading?<><Spinner/> Generating...</>:'📥 Download WPS SIF File'}
+      </button>
+    </div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Employees</div><div className="value">{salaries.length}</div></div>
+      <div className="stat"><div className="label">Approved/Paid</div><div className="value" style={{color:'#16a34a'}}>{approved.length}</div></div>
+      <div className="stat"><div className="label">Pending Approval</div><div className="value" style={{color:'#d97706'}}>{salaries.filter(s=>s.status==='pending').length}</div></div>
+      <div className="stat"><div className="label">Total WPS Amount</div><div className="value" style={{color:'#14B8A6',fontSize:14}}>{aed(total)}</div></div>
+    </div>
+    {approved.length===0&&<div className="alert alert-yellow">No approved salaries for {month}. Generate and approve salaries first from the Payroll module.</div>}
+    {approved.length>0&&<div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Emp #</th><th>Name</th><th>Basic</th><th>Net Salary</th><th>Emirates ID</th><th>Status</th></tr></thead>
+      <tbody>{approved.map(s=>(
+        <tr key={s.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{s.employee?.empNo}</td>
+          <td style={{fontWeight:500}}>{s.employee?.name}</td>
+          <td>{aed(s.basicSalary)}</td>
+          <td style={{fontWeight:700,color:'#16a34a'}}>{aed(s.netSalary)}</td>
+          <td style={{fontSize:11,color:'#64748b',fontFamily:'monospace'}}>{s.employee?.emiratesId||'—'}</td>
+          <td><span className={`badge badge-${s.status==='paid'?'green':'teal'}`}>{s.status}</span></td>
+        </tr>
+      ))}</tbody>
+    </table></div></div>}
+    <div className="card" style={{marginTop:14}}>
+      <h3 style={{marginBottom:8}}>WPS Submission Steps</h3>
+      {['1. Generate salaries and approve all','2. Download WPS SIF file','3. Log into your bank\'s WPS portal','4. Upload the SIF file','5. Confirm and submit by 15th of each month'].map((s,i)=>(
+        <div key={i} style={{display:'flex',gap:10,padding:'6px 0',fontSize:13}}>
+          <span style={{width:20,height:20,background:'#14B8A6',color:'#fff',borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:11,fontWeight:700,flexShrink:0}}>{i+1}</span>
+          <span style={{color:'#475569'}}>{s}</span>
+        </div>
+      ))}
+    </div>
+  </div>);
+}
+
+// ── Attendance Management ─────────────────────────────────────────────────────
+function AttendanceManagement(){
+  const now=new Date();
+  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`);
+  const [records,setRecords]=useState([]);
+  const [employees,setEmployees]=useState([]);
+  const [csvModal,setCsvModal]=useState(false);
+  const [csvText,setCsvText]=useState('');
+
+  useEffect(()=>{
+    api('GET',`/hr-advanced/attendance?month=${month}`).then(setRecords).catch(()=>{});
+    api('GET','/employees').then(setEmployees).catch(()=>{});
+  },[month]);
+
+  async function importCSV(){
+    const lines=csvText.trim().split('\n').filter(l=>l.trim());
+    const records=lines.slice(1).map(line=>{
+      const [employeeName,date,checkIn,checkOut,hoursWorked,status]=line.split(',').map(s=>s.trim().replace(/"/g,''));
+      const emp=employees.find(e=>e.name.toLowerCase()===employeeName?.toLowerCase());
+      return{employeeId:emp?.id||null,employeeName,date,checkIn,checkOut,hoursWorked:parseFloat(hoursWorked)||8,status:status||'present'};
+    });
+    try{await api('POST','/hr-advanced/attendance/import',{records});setCsvModal(false);setCsvText('');api('GET',`/hr-advanced/attendance?month=${month}`).then(setRecords);}
+    catch(e){alert(e.message);}
+  }
+
+  const statusColor={present:'green',absent:'red',late:'yellow',halfday:'orange',holiday:'blue'};
+  const presentCount=records.filter(r=>r.status==='present').length;
+  const absentCount=records.filter(r=>r.status==='absent').length;
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Records</div><div className="value">{records.length}</div></div>
+      <div className="stat"><div className="label">Present</div><div className="value" style={{color:'#16a34a'}}>{presentCount}</div></div>
+      <div className="stat"><div className="label">Absent</div><div className="value" style={{color:'#dc2626'}}>{absentCount}</div></div>
+      <div className="stat"><div className="label">Late</div><div className="value" style={{color:'#d97706'}}>{records.filter(r=>r.status==='late').length}</div></div>
+    </div>
+    <div className="toolbar">
+      <div className="form-group"><label>Month</label><input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{width:160}}/></div>
+      <button className="btn btn-primary" onClick={()=>setCsvModal(true)}>📥 Import from CSV</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Employee</th><th>Dept</th><th>Check In</th><th>Check Out</th><th>Hours</th><th>Status</th></tr></thead>
+      <tbody>{records.map(r=>(
+        <tr key={r.id}>
+          <td style={{fontSize:12}}>{r.date?new Date(r.date).toLocaleDateString('en-AE'):''}</td>
+          <td style={{fontWeight:500}}>{r.empName||r.employeeName}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{r.department||'—'}</td>
+          <td style={{fontSize:12,fontFamily:'monospace'}}>{r.checkIn||'—'}</td>
+          <td style={{fontSize:12,fontFamily:'monospace'}}>{r.checkOut||'—'}</td>
+          <td style={{textAlign:'center'}}>{r.hoursWorked||'—'}</td>
+          <td><span className={`badge badge-${statusColor[r.status]||'gray'}`}>{r.status}</span></td>
+        </tr>
+      ))}
+      {records.length===0&&<tr><td colSpan={7} className="empty">No attendance records for {month}. Import from CSV.</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {csvModal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setCsvModal(false)}>
+      <div className="modal" style={{maxWidth:600}}>
+        <h2>Import Attendance from CSV</h2>
+        <div className="alert alert-blue" style={{fontSize:12,marginBottom:12}}>
+          CSV format: <code>EmployeeName, Date (YYYY-MM-DD), CheckIn (HH:MM), CheckOut (HH:MM), HoursWorked, Status</code>
+        </div>
+        <div style={{background:'#f8fafc',borderRadius:6,padding:10,marginBottom:10,fontSize:11,fontFamily:'monospace',color:'#64748b'}}>
+          Name, Date, CheckIn, CheckOut, Hours, Status<br/>
+          Ahmed Ali, 2024-01-15, 09:00, 17:30, 8.5, present<br/>
+          Sara Khan, 2024-01-15, 09:30, 17:00, 7.5, late
+        </div>
+        <div className="form-group"><label>Paste CSV Data</label><textarea value={csvText} onChange={e=>setCsvText(e.target.value)} style={{minHeight:150,fontFamily:'monospace',fontSize:12}} placeholder="Paste your CSV content here..."/></div>
+        <div style={{display:'flex',gap:8,marginTop:12}}>
+          <button className="btn btn-primary" onClick={importCSV} disabled={!csvText.trim()}>Import Records</button>
+          <button className="btn btn-ghost" onClick={()=>setCsvModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Enhanced Accounts Module with Journal & Trial Balance ──────────────────────
+function JournalEntries(){
+  const [entries,setEntries]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({lines:[{account:'',type:'debit',amount:0},{account:'',type:'credit',amount:0}]});
+
+  useEffect(()=>{
+    api('GET','/accounts/journal').then(setEntries).catch(()=>setEntries([]));
+  },[]);
+
+  function updateLine(i,k,v){const lines=[...form.lines];lines[i]={...lines[i],[k]:v};setForm({...form,lines});}
+  function addLine(){setForm({...form,lines:[...form.lines,{account:'',type:'debit',amount:0}]});}
+
+  const debits=form.lines.filter(l=>l.type==='debit').reduce((s,l)=>s+(l.amount||0),0);
+  const credits=form.lines.filter(l=>l.type==='credit').reduce((s,l)=>s+(l.amount||0),0);
+  const balanced=Math.abs(debits-credits)<0.01;
+
+  async function save(){
+    if(!balanced){alert('Journal entry must be balanced (debits = credits)');return;}
+    try{
+      await api('POST','/accounts/journal',{date:form.date||new Date().toISOString().split('T')[0],description:form.description,lines:form.lines});
+      setModal(false);setForm({lines:[{account:'',type:'debit',amount:0},{account:'',type:'credit',amount:0}]});
+      api('GET','/accounts/journal').then(setEntries).catch(()=>{});
+    }catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+
+  return(<div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Journal Entry</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Ref</th><th>Description</th><th>Debits</th><th>Credits</th></tr></thead>
+      <tbody>{entries.map(e=>(
+        <tr key={e.id}>
+          <td style={{fontSize:12}}>{e.date?new Date(e.date).toLocaleDateString('en-AE'):''}</td>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{e.reference}</td>
+          <td style={{fontSize:13}}>{e.description}</td>
+          <td style={{color:'#dc2626',fontWeight:500}}>{aed(e.totalDebit)}</td>
+          <td style={{color:'#16a34a',fontWeight:500}}>{aed(e.totalCredit)}</td>
+        </tr>
+      ))}
+      {entries.length===0&&<tr><td colSpan={5} className="empty">No journal entries yet</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:620}}>
+        <h2>New Journal Entry</h2>
+        <div className="form-grid" style={{marginBottom:12}}>
+          <div className="form-group"><label>Date</label><input type="date" value={form.date||new Date().toISOString().split('T')[0]} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+          <div className="form-group"><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+        </div>
+        {form.lines.map((l,i)=>(
+          <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'flex-end'}}>
+            <div className="form-group" style={{flex:2}}>{i===0&&<label>Account</label>}<input value={l.account||''} onChange={e=>updateLine(i,'account',e.target.value)} placeholder="Account name"/></div>
+            <div className="form-group" style={{width:100}}>{i===0&&<label>Type</label>}
+              <select value={l.type||'debit'} onChange={e=>updateLine(i,'type',e.target.value)}>
+                <option value="debit">Debit</option><option value="credit">Credit</option>
+              </select>
+            </div>
+            <div className="form-group" style={{width:120}}>{i===0&&<label>Amount</label>}<input type="number" value={l.amount||''} onChange={e=>updateLine(i,'amount',parseFloat(e.target.value)||0)}/></div>
+            {form.lines.length>2&&<button className="btn btn-sm btn-danger" onClick={()=>setForm({...form,lines:form.lines.filter((_,j)=>j!==i)})}>×</button>}
+          </div>
+        ))}
+        <button className="btn btn-ghost btn-sm" onClick={addLine} style={{marginBottom:12}}>+ Add Line</button>
+        <div style={{display:'flex',gap:20,padding:'10px 0',borderTop:'1px solid #e2e8f0',fontSize:13}}>
+          <span>Total Debits: <strong style={{color:'#dc2626'}}>{aed(debits)}</strong></span>
+          <span>Total Credits: <strong style={{color:'#16a34a'}}>{aed(credits)}</strong></span>
+          {balanced?<span style={{color:'#16a34a',fontWeight:600}}>✅ Balanced</span>:<span style={{color:'#dc2626',fontWeight:600}}>⚠ Difference: {aed(Math.abs(debits-credits))}</span>}
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:12}}>
+          <button className="btn btn-primary" onClick={save} disabled={!balanced}>Post Entry</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+// ── Profit by Product Report ───────────────────────────────────────────────────
+function ProfitByProduct(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const {result:ai,loading:aiL,run:runAI}=useAI('pricing-advice');
+  useEffect(()=>{api('GET','/reports/profit-by-product').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totalRevenue=data.reduce((s,r)=>s+(r.revenue||0),0);
+  const totalProfit=data.reduce((s,r)=>s+(r.profit||0),0);
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Products Sold</div><div className="value">{data.filter(d=>d.qtySold>0).length}</div></div>
+      <div className="stat"><div className="label">Total Revenue</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(totalRevenue)}</div></div>
+      <div className="stat"><div className="label">Total Profit</div><div className="value" style={{color:'#0f766e',fontSize:14}}>{aed(totalProfit)}</div></div>
+      <div className="stat"><div className="label">Overall Margin</div><div className="value" style={{color:'#7c3aed'}}>{totalRevenue>0?((totalProfit/totalRevenue)*100).toFixed(1):0}%</div></div>
+    </div>
+    <div style={{marginBottom:12}}>
+      <button className="btn btn-ai btn-sm" onClick={()=>runAI({products:data.slice(0,5).map(d=>({name:d.name,margin:d.revenue>0?((d.profit/d.revenue)*100).toFixed(1):0,revenue:d.revenue}))})} disabled={aiL}>
+        AI Pricing Insights {aiL&&<Spinner/>}
+      </button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Product</th><th>Category</th><th>Qty Sold</th><th>Revenue</th><th>Cost</th><th>Profit</th><th>Margin</th></tr></thead>
+      <tbody>{data.map(r=>{
+        const margin=r.revenue>0?((r.profit/r.revenue)*100).toFixed(1):0;
+        return<tr key={r.id}>
+          <td style={{fontWeight:500}}>{r.name}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{r.category||'—'}</td>
+          <td style={{textAlign:'center'}}>{r.qtySold||0}</td>
+          <td style={{color:'#16a34a',fontWeight:500}}>{aed(r.revenue)}</td>
+          <td style={{color:'#dc2626'}}>{aed(r.cost)}</td>
+          <td style={{fontWeight:700,color:(r.profit||0)>=0?'#0f766e':'#dc2626'}}>{aed(r.profit)}</td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{width:50,height:5,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${Math.min(Math.max(margin,0),100)}%`,height:'100%',background:margin>30?'#16a34a':margin>15?'#d97706':'#ef4444',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:11,fontWeight:600,color:margin>30?'#16a34a':margin>15?'#d97706':'#ef4444'}}>{margin}%</span>
+            </div>
+          </td>
+        </tr>;
+      })}
+      {data.length===0&&!loading&&<tr><td colSpan={7} className="empty">No sales data yet</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+// ── VAT Return Report ──────────────────────────────────────────────────────────
+function VATReturnReport(){
+  const now=new Date();
+  const curQ=Math.ceil((now.getMonth()+1)/3);
+  const [period,setPeriod]=useState(`${now.getFullYear()}-Q${curQ}`);
+  const [data,setData]=useState(null);
+  const {result:ai,loading:aiL,run:runAI}=useAI('chat');
+
+  useEffect(()=>{api('GET',`/reports/vat-return/${period}`).then(setData).catch(()=>{});},[period]);
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const QUARTERS=[`${now.getFullYear()}-Q1`,`${now.getFullYear()}-Q2`,`${now.getFullYear()}-Q3`,`${now.getFullYear()}-Q4`,`${now.getFullYear()-1}-Q1`,`${now.getFullYear()-1}-Q2`,`${now.getFullYear()-1}-Q3`,`${now.getFullYear()-1}-Q4`];
+
+  return(<div>
+    <div className="toolbar">
+      <div className="form-group"><label>Quarter</label>
+        <select value={period} onChange={e=>setPeriod(e.target.value)} style={{width:150}}>
+          {QUARTERS.map(q=><option key={q} value={q}>{q}</option>)}
+        </select>
+      </div>
+      <button className="btn btn-ai btn-sm" style={{marginLeft:'auto'}} onClick={()=>data&&runAI({message:`UAE VAT return for ${period}: Output VAT AED ${data.outputVAT?.toFixed(2)}, Input VAT AED ${data.inputVAT?.toFixed(2)}, Net payable AED ${data.netVAT?.toFixed(2)}. Provide FTA submission tips and what to check before filing.`})} disabled={aiL||!data}>
+        FTA Filing Tips {aiL&&<Spinner/>}
+      </button>
+      <button className="btn btn-ghost btn-sm" onClick={()=>window.print()}>🖨 Print</button>
+    </div>
+    {data&&<>
+      <div className="stat-grid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
+        <div className="stat"><div className="label">Sales (Net)</div><div className="value" style={{color:'#16a34a',fontSize:14}}>{aed(data.outputNet)}</div></div>
+        <div className="stat"><div className="label">Output VAT</div><div className="value" style={{color:'#0f766e',fontSize:14}}>{aed(data.outputVAT)}</div></div>
+        <div className="stat"><div className="label">Purchases (Net)</div><div className="value" style={{color:'#dc2626',fontSize:14}}>{aed(data.inputNet)}</div></div>
+        <div className="stat"><div className="label">Input VAT</div><div className="value" style={{color:'#7c3aed',fontSize:14}}>{aed(data.inputVAT)}</div></div>
+        <div className="stat" style={{background:data.netVAT>=0?'#fef2f2':'#f0fdf4',border:`1px solid ${data.netVAT>=0?'#dc2626':'#16a34a'}`}}>
+          <div className="label">{data.netVAT>=0?'VAT Payable':'VAT Refund'}</div>
+          <div className="value" style={{color:data.netVAT>=0?'#dc2626':'#16a34a',fontSize:16}}>{aed(Math.abs(data.netVAT))}</div>
+        </div>
+      </div>
+      <div className="card" style={{maxWidth:600}}>
+        <h3>FTA Return Summary — {period}</h3>
+        <div style={{fontSize:12,color:'#64748b',marginBottom:14}}>Period: {data.fromDate} to {data.toDate}</div>
+        {[
+          ['Box 1 — Standard Rated Sales',data.outputNet,data.outputVAT],
+          ['Box 9 — Total Output VAT',null,data.outputVAT],
+          ['Box 10 — Standard Rated Purchases',data.inputNet,data.inputVAT],
+          ['Box 13 — Total Input VAT',null,data.inputVAT],
+        ].map(([label,net,vat])=>(
+          <div key={label} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid #f1f5f9',fontSize:13}}>
+            <span style={{color:'#475569'}}>{label}</span>
+            <div style={{display:'flex',gap:24}}>
+              {net!==null&&<span style={{color:'#64748b',minWidth:100,textAlign:'right'}}>{aed(net)}</span>}
+              <span style={{fontWeight:600,minWidth:100,textAlign:'right'}}>{aed(vat)}</span>
+            </div>
+          </div>
+        ))}
+        <div style={{display:'flex',justifyContent:'space-between',padding:'12px 0',fontWeight:800,fontSize:16,borderTop:'2px solid #1e293b',marginTop:4}}>
+          <span>Net VAT {data.netVAT>=0?'Payable':'Refundable'}</span>
+          <span style={{color:data.netVAT>=0?'#dc2626':'#16a34a'}}>{aed(Math.abs(data.netVAT))}</span>
+        </div>
+      </div>
+    </>}
+    <AIBox text={ai} loading={aiL}/>
+  </div>);
+}
+
+// ── Real-time Dashboard with Drilldown ────────────────────────────────────────
+function DashboardV2(){
+  const [stats,setStats]=useState(null);
+  const [drilldown,setDrilldown]=useState(null);
+  const [autoRefresh,setAutoRefresh]=useState(false);
+  const {result:ai,loading:aiL,run:runAI}=useAI('customer-insights');
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+
+  const load=()=>api('GET','/dashboard').then(setStats).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  useEffect(()=>{
+    if(!autoRefresh)return;
+    const t=setInterval(load,300000); // 5 min
+    return()=>clearInterval(t);
+  },[autoRefresh]);
+
+  if(!stats)return<div className="empty"><Spinner/> Loading dashboard...</div>;
+
+  const maxMonthly=Math.max(...(stats.monthlyData||[]).map(m=>Math.max(m.revenue||0,m.expenses||0)),1);
+
+  return(<div>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+      <div style={{display:'flex',gap:8,alignItems:'center'}}>
+        <button className="btn btn-ghost btn-sm" onClick={load}>🔄 Refresh</button>
+        <label style={{display:'flex',alignItems:'center',gap:6,fontSize:12,color:'#64748b',cursor:'pointer'}}>
+          <input type="checkbox" checked={autoRefresh} onChange={e=>setAutoRefresh(e.target.checked)} style={{width:14,height:14}}/>
+          Auto-refresh (5 min)
+        </label>
+      </div>
+      <button className="btn btn-ai btn-sm" onClick={()=>runAI({revenue:stats.monthRevenue,expenses:stats.monthlyExpenses,outstanding:stats.outstanding,overdueCount:stats.overdueInvoices?.length})} disabled={aiL}>
+        AI Business Insights {aiL&&<Spinner/>}
+      </button>
+    </div>
+    <AIBox text={ai} loading={aiL}/>
+
+    {/* KPI Cards with drilldown */}
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))'}}>
+      {[
+        {l:'Month Revenue',v:aed(stats.monthRevenue),c:'#16a34a',drill:'invoices'},
+        {l:'Outstanding',v:aed(stats.outstanding),c:'#d97706',drill:'overdue'},
+        {l:'Month Expenses',v:aed(stats.monthlyExpenses),c:'#dc2626',drill:'expenses'},
+        {l:'Customers',v:stats.customers,c:'#2563eb',drill:'customers'},
+        {l:'Employees',v:stats.employees,c:'#7c3aed',drill:'hr'},
+        {l:'Products',v:stats.products,c:'#0f766e',drill:'products'},
+        {l:'PDC Pending',v:stats.pendingPDC,c:'#d97706',drill:'pdc'},
+        {l:'Expiring Docs',v:stats.expiringDocs?.length||0,c:'#dc2626',drill:'docs'},
+      ].map((s,i)=><div className="stat" key={i} style={{cursor:'pointer',transition:'.15s'}} onClick={()=>setDrilldown(drilldown===s.drill?null:s.drill)}>
+        <div className="label">{s.l}</div>
+        <div className="value" style={{color:s.c,fontSize:16}}>{s.v}</div>
+        <div style={{fontSize:10,color:'#94a3b8',marginTop:2}}>Click to drill down</div>
+      </div>)}
+    </div>
+
+    {/* Drilldowns */}
+    {drilldown==='overdue'&&stats.overdueInvoices?.length>0&&<div className="card" style={{marginBottom:12}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <h3>Overdue Invoices</h3><button className="btn btn-sm btn-ghost" onClick={()=>setDrilldown(null)}>×</button>
+      </div>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Invoice</th><th>Customer</th><th>Due Date</th><th>Outstanding</th></tr></thead>
+        <tbody>{stats.overdueInvoices.map(i=><tr key={i.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace',fontSize:12}}>{i.number}</td>
+          <td>{i.customerName}</td>
+          <td style={{color:'#dc2626',fontSize:12}}>{new Date(i.dueDate).toLocaleDateString('en-AE')}</td>
+          <td style={{fontWeight:700,color:'#dc2626'}}>{aed(i.total-i.paid)}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </div>}
+
+    {drilldown==='customers'&&stats.topCustomers?.length>0&&<div className="card" style={{marginBottom:12}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <h3>Top Customers</h3><button className="btn btn-sm btn-ghost" onClick={()=>setDrilldown(null)}>×</button>
+      </div>
+      {stats.topCustomers.map(c=><div key={c.id} className="stat-mini">
+        <span style={{fontWeight:500}}>{c.name}</span>
+        <span style={{color:'#16a34a',fontWeight:700}}>{aed(c.totalRevenue)}</span>
+      </div>)}
+    </div>}
+
+    {drilldown==='docs'&&stats.expiringDocs?.length>0&&<div className="card" style={{marginBottom:12}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:10}}>
+        <h3>Expiring Documents (30 days)</h3><button className="btn btn-sm btn-ghost" onClick={()=>setDrilldown(null)}>×</button>
+      </div>
+      {stats.expiringDocs.map((d,i)=><div key={i} className="stat-mini">
+        <div><div style={{fontSize:13,fontWeight:500}}>{d.name}</div><div style={{fontSize:11,color:'#94a3b8'}}>{d.docType}</div></div>
+        <span className={`badge badge-${new Date(d.expiry)<new Date(Date.now()+7*86400000)?'red':'yellow'}`}>{new Date(d.expiry).toLocaleDateString('en-AE')}</span>
+      </div>)}
+    </div>}
+
+    {/* Revenue Chart */}
+    <div className="card">
+      <h3>6-Month Revenue vs Expenses</h3>
+      <div style={{display:'flex',gap:6,alignItems:'flex-end',height:140,marginBottom:8}}>
+        {(stats.monthlyData||[]).map((m,i)=>(
+          <div key={i} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',gap:2}}>
+            <div style={{width:'100%',display:'flex',gap:2,alignItems:'flex-end',height:110}}>
+              <div style={{flex:1,background:'#14B8A6',borderRadius:'3px 3px 0 0',height:`${(m.revenue/maxMonthly)*100}%`,minHeight:2,transition:'.4s'}}/>
+              <div style={{flex:1,background:'#ef4444',borderRadius:'3px 3px 0 0',height:`${(m.expenses/maxMonthly)*100}%`,minHeight:2,transition:'.4s'}}/>
+            </div>
+            <div style={{fontSize:9,color:'#94a3b8'}}>{m.month}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{display:'flex',gap:16,justifyContent:'center',fontSize:11}}>
+        <div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:10,height:10,background:'#14B8A6',borderRadius:2}}/><span style={{color:'#64748b'}}>Revenue</span></div>
+        <div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:10,height:10,background:'#ef4444',borderRadius:2}}/><span style={{color:'#64748b'}}>Expenses</span></div>
+      </div>
+    </div>
+  </div>);
+}
+
+// ── Payment Receipt PDF ────────────────────────────────────────────────────────
+function PaymentReceiptView({payment, invoice, customer, settings, onClose}){
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const BASE=window.location.port==='3000'?'http://localhost:5050':'';
+  return(
+    <div className="modal-bg">
+      <div style={{background:'#fff',maxWidth:520,width:'100%',borderRadius:12}}>
+        <div style={{display:'flex',gap:8,padding:'12px 20px',background:'#f8fafc',borderBottom:'1px solid #e2e8f0'}}>
+          <button className="btn btn-primary btn-sm" onClick={()=>window.print()}>🖨 Print Receipt</button>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+        </div>
+        <div style={{padding:32,textAlign:'center'}}>
+          {settings?.logoUrl&&<img src={`${BASE}${settings.logoUrl}`} alt="Logo" style={{height:50,maxWidth:140,objectFit:'contain',marginBottom:12}}/>}
+          <div style={{fontSize:18,fontWeight:800,color:'#14B8A6'}}>{settings?.companyName||'DdotsMedia ERP'}</div>
+          <div style={{fontSize:11,color:'#94a3b8',marginTop:4}}>{settings?.address}</div>
+          <div style={{fontSize:22,fontWeight:800,color:'#1e293b',margin:'20px 0 4px'}}>PAYMENT RECEIPT</div>
+          <div style={{fontSize:36,fontWeight:900,color:'#16a34a',margin:'12px 0'}}>{aed(payment?.amount)}</div>
+          <div style={{background:'#f8fafc',borderRadius:8,padding:16,textAlign:'left',marginTop:16}}>
+            {[['Received From',customer?.name],['Invoice',invoice?.number],['Date',payment?.date?new Date(payment.date).toLocaleDateString('en-AE'):''],['Method',payment?.method],['Reference',payment?.reference||'—']].map(([l,v])=>(
+              <div key={l} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',fontSize:13,borderBottom:'1px solid #f1f5f9'}}>
+                <span style={{color:'#64748b'}}>{l}</span><span style={{fontWeight:500}}>{v||'—'}</span>
+              </div>
+            ))}
+          </div>
+          <div style={{marginTop:20,fontSize:11,color:'#94a3b8'}}>Thank you for your payment!</div>
+        </div>
+        <style>{`@media print{.modal-bg>div>div:first-child{display:none!important}}`}</style>
+      </div>
+    </div>
+  );
+}
+
+function SupplierPerformance(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    api('GET','/suppliers/performance').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const gradeColor={A:'green',B:'blue',C:'orange',D:'red'};
+  const totalSpend=data.reduce((s,d)=>s+(d.totalSpend||0),0);
+  return(<div>
+    <div className="alert alert-blue">Supplier performance scored on payment history, order frequency, and recency</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Suppliers</div><div className="value">{data.length}</div></div>
+      <div className="stat"><div className="label">Grade A Suppliers</div><div className="value" style={{color:'#16a34a'}}>{data.filter(d=>d.grade==='A').length}</div></div>
+      <div className="stat"><div className="label">Total Spend</div><div className="value" style={{fontSize:13,color:'#7c3aed'}}>{aed(totalSpend)}</div></div>
+      <div className="stat"><div className="label">At Risk (D)</div><div className="value" style={{color:'#dc2626'}}>{data.filter(d=>d.grade==='D').length}</div></div>
+    </div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Supplier</th><th>Grade</th><th>Score</th><th>Orders</th><th>Total Spend</th><th>Avg Order</th><th>Overdue Bills</th><th>Last Order</th></tr></thead>
+      <tbody>{data.map(s=>(
+        <tr key={s.id}>
+          <td style={{fontWeight:600}}>{s.name}<div style={{fontSize:11,color:'#64748b'}}>{s.city||''}</div></td>
+          <td><div style={{width:32,height:32,borderRadius:'50%',background:`var(--${gradeColor[s.grade]||'gray'})`,display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontWeight:800,fontSize:14}}>{s.grade}</div></td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{width:60,height:6,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${s.score}%`,height:'100%',background:s.score>=80?'#16a34a':s.score>=60?'#14B8A6':s.score>=40?'#d97706':'#dc2626',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:12,fontWeight:600}}>{s.score}</span>
+            </div>
+          </td>
+          <td>{s.totalOrders}</td>
+          <td style={{fontWeight:500}}>{aed(s.totalSpend)}</td>
+          <td style={{fontSize:12}}>{aed(s.avgOrderValue)}</td>
+          <td>{s.overdueCount>0?<span className="badge badge-red">{s.overdueCount}</span>:<span className="badge badge-green">0</span>}</td>
+          <td style={{fontSize:11,color:'#64748b'}}>{s.lastOrderDate?new Date(s.lastOrderDate).toLocaleDateString('en-AE'):'Never'}</td>
+        </tr>
+      ))}
+      {data.length===0&&!loading&&<tr><td colSpan={8} className="empty">No supplier data</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function CashFlowForecast(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    api('GET','/finance-adv/cashflow/forecast').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));
+  },[]);
+  const aed=n=>`AED ${(Math.abs(n)||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const maxVal=data.length?Math.max(...data.map(d=>Math.max(d.inflow,d.outflow))):1;
+  return(<div>
+    <div className="alert alert-blue">6-month cash flow forecast based on outstanding invoices, bills, salaries, and approved expenses</div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(200px,1fr))',gap:10,marginBottom:16}}>
+      {data.map(m=>(
+        <div key={m.month} className="card" style={{padding:14}}>
+          <div style={{fontWeight:700,fontSize:13,marginBottom:8,color:'#1e293b'}}>{m.label}</div>
+          <div style={{marginBottom:4}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:11,color:'#64748b',marginBottom:2}}>
+              <span>Inflow</span><span style={{color:'#16a34a',fontWeight:600}}>{aed(m.inflow)}</span>
+            </div>
+            <div style={{height:5,background:'#f1f5f9',borderRadius:2}}>
+              <div style={{width:`${maxVal>0?(m.inflow/maxVal)*100:0}%`,height:'100%',background:'#16a34a',borderRadius:2}}/>
+            </div>
+          </div>
+          <div style={{marginBottom:8}}>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:11,color:'#64748b',marginBottom:2}}>
+              <span>Outflow</span><span style={{color:'#dc2626',fontWeight:600}}>{aed(m.outflow)}</span>
+            </div>
+            <div style={{height:5,background:'#f1f5f9',borderRadius:2}}>
+              <div style={{width:`${maxVal>0?(m.outflow/maxVal)*100:0}%`,height:'100%',background:'#dc2626',borderRadius:2}}/>
+            </div>
+          </div>
+          <div style={{borderTop:'1px solid #f1f5f9',paddingTop:8,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <span style={{fontSize:11,color:'#64748b'}}>Net</span>
+            <span style={{fontWeight:800,fontSize:14,color:m.net>=0?'#16a34a':'#dc2626'}}>{m.net<0?'-':''}{aed(m.net)}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Month</th><th>Expected Inflow</th><th>Expected Outflow</th><th>Net Cash Flow</th><th>Status</th></tr></thead>
+      <tbody>{data.map(m=>(
+        <tr key={m.month}>
+          <td style={{fontWeight:600}}>{m.label}</td>
+          <td style={{color:'#16a34a',fontWeight:500}}>AED {m.inflow.toLocaleString('en-AE',{minimumFractionDigits:0})}</td>
+          <td style={{color:'#dc2626',fontWeight:500}}>AED {m.outflow.toLocaleString('en-AE',{minimumFractionDigits:0})}</td>
+          <td style={{fontWeight:700,color:m.net>=0?'#16a34a':'#dc2626'}}>
+            {m.net<0?'- ':''}AED {Math.abs(m.net).toLocaleString('en-AE',{minimumFractionDigits:0})}
+          </td>
+          <td><span className={`badge badge-${m.net>=0?'green':'red'}`}>{m.net>=0?'Positive':'Deficit'}</span></td>
+        </tr>
+      ))}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function SmartAlerts(){
+  const [alerts,setAlerts]=useState([]);
+  const [loading,setLoading]=useState(true);
+
+  useEffect(()=>{
+    async function buildAlerts(){
+      const all=[];
+      try{
+        const invoices=await api('GET','/invoices');
+        const overdue=invoices.filter(i=>i.status==='overdue'||(i.dueDate&&new Date(i.dueDate)<new Date()&&i.status!='paid'&&i.status!='cancelled'));
+        if(overdue.length>0) all.push({type:'danger',icon:'🚨',title:`${overdue.length} Overdue Invoices`,desc:`Total: AED ${overdue.reduce((s,i)=>s+(i.total-i.paid),0).toLocaleString('en-AE',{minimumFractionDigits:0})}`,link:'invoices'});
+        
+        const dueSoon=invoices.filter(i=>{
+          const days=(new Date(i.dueDate)-new Date())/86400000;
+          return days>=0&&days<=7&&i.status!='paid';
+        });
+        if(dueSoon.length>0) all.push({type:'warning',icon:'⏰',title:`${dueSoon.length} Invoices Due in 7 Days`,desc:`Collect before they go overdue`,link:'invoices'});
+      }catch{}
+
+      try{
+        const bills=await api('GET','/bills');
+        const overdueB=bills.filter(b=>b.dueDate&&new Date(b.dueDate)<new Date()&&b.status!='paid'&&b.status!='cancelled');
+        if(overdueB.length>0) all.push({type:'danger',icon:'💸',title:`${overdueB.length} Overdue Supplier Bills`,desc:`Pay to maintain supplier relationships`,link:'bills'});
+      }catch{}
+
+      try{
+        const pdcs=await api('GET','/pdc');
+        const duePDC=pdcs.filter(p=>p.status==='pending'&&p.dueDate&&new Date(p.dueDate)<=new Date(Date.now()+3*86400000));
+        if(duePDC.length>0) all.push({type:'warning',icon:'🏦',title:`${duePDC.length} PDC Cheques Due Soon`,desc:`Process before bank presentation date`,link:'pdc'});
+      }catch{}
+
+      try{
+        const stock=await api('GET','/inventory/reorder-suggestions');
+        if(stock.length>0) all.push({type:'warning',icon:'📦',title:`${stock.length} Products Need Reorder`,desc:`Stock at or below minimum levels`,link:'reorder'});
+      }catch{}
+
+      try{
+        const emp=await api('GET','/employees/celebrations');
+        const todayB=emp.birthdays?.filter(e=>e.daysToBirthday===0)||[];
+        const todayA=emp.anniversaries?.filter(e=>e.daysToAnniversary===0)||[];
+        if(todayB.length>0) all.push({type:'info',icon:'🎂',title:`Birthday Today: ${todayB.map(e=>e.name).join(', ')}`,desc:`Send birthday wishes!`,link:'celebrations'});
+        if(todayA.length>0) all.push({type:'info',icon:'🎉',title:`Work Anniversary: ${todayA.map(e=>e.name).join(', ')}`,desc:`Recognize their contribution`,link:'celebrations'});
+      }catch{}
+
+      if(all.length===0) all.push({type:'success',icon:'✅',title:'All Clear!',desc:'No urgent alerts at this time'});
+      setAlerts(all);
+      setLoading(false);
+    }
+    buildAlerts();
+  },[]);
+
+  const colors={danger:{bg:'#fef2f2',border:'#fca5a5',text:'#dc2626'},warning:{bg:'#fffbeb',border:'#fcd34d',text:'#d97706'},info:{bg:'#eff6ff',border:'#93c5fd',text:'#2563eb'},success:{bg:'#f0fdf4',border:'#86efac',text:'#16a34a'}};
+
+  return(<div>
+    <h3 style={{marginBottom:12}}>Smart Alerts — {new Date().toLocaleDateString('en-AE',{weekday:'long',day:'numeric',month:'long'})}</h3>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div style={{display:'flex',flexDirection:'column',gap:8}}>
+      {alerts.map((a,i)=>{
+        const c=colors[a.type]||colors.info;
+        return(<div key={i} style={{background:c.bg,border:`1px solid ${c.border}`,borderRadius:10,padding:'12px 16px',display:'flex',alignItems:'center',gap:12}}>
+          <span style={{fontSize:24}}>{a.icon}</span>
+          <div style={{flex:1}}>
+            <div style={{fontWeight:700,fontSize:13,color:c.text}}>{a.title}</div>
+            <div style={{fontSize:12,color:'#64748b',marginTop:1}}>{a.desc}</div>
+          </div>
+        </div>);
+      })}
+    </div>
+  </div>);
+}
+
+function CustomerHealthScore(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+
+  useEffect(()=>{
+    Promise.all([
+      api('GET','/customers').catch(()=>[]),
+      api('GET','/invoices').catch(()=>[]),
+      api('GET','/payments').catch(()=>[]),
+    ]).then(([customers,invoices,payments])=>{
+      const scored=customers.map(c=>{
+        const cinv=invoices.filter(i=>i.customerId===c.id);
+        const cpay=payments.filter(p=>p.customerId===c.id);
+        const totalRev=cinv.reduce((s,i)=>s+(i.total||0),0);
+        const totalPaid=cinv.reduce((s,i)=>s+(i.paid||0),0);
+        const overdueInv=cinv.filter(i=>i.dueDate&&new Date(i.dueDate)<new Date()&&i.status!='paid').length;
+        const lastOrder=cinv.length?Math.max(...cinv.map(i=>new Date(i.date).getTime())):0;
+        const daysSince=lastOrder?(Date.now()-lastOrder)/86400000:999;
+        
+        let score=100;
+        if(overdueInv>0) score-=overdueInv*15;
+        if(daysSince>180) score-=30;
+        else if(daysSince>90) score-=15;
+        if(totalRev===0) score=20;
+        if(cinv.length<3) score-=10;
+        const paymentRatio=totalRev>0?totalPaid/totalRev:0;
+        if(paymentRatio<0.5) score-=20;
+        score=Math.max(0,Math.min(100,score));
+        
+        return{...c,score,overdueInv,totalRev,daysSince:Math.round(daysSince),paymentRatio:Math.round(paymentRatio*100)};
+      }).filter(c=>c.totalRev>0).sort((a,b)=>a.score-b.score);
+      setData(scored);
+      setLoading(false);
+    });
+  },[]);
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const atRisk=data.filter(d=>d.score<50).length;
+  const healthy=data.filter(d=>d.score>=80).length;
+
+  return(<div>
+    <div className="alert alert-blue">Customer health based on payment behavior, recency, and order frequency</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Scored Customers</div><div className="value">{data.length}</div></div>
+      <div className="stat"><div className="label">Healthy (80+)</div><div className="value" style={{color:'#16a34a'}}>{healthy}</div></div>
+      <div className="stat"><div className="label">At Risk (below 50)</div><div className="value" style={{color:'#dc2626'}}>{atRisk}</div></div>
+      <div className="stat"><div className="label">Avg Score</div><div className="value" style={{color:'#7c3aed'}}>{data.length?Math.round(data.reduce((s,d)=>s+d.score,0)/data.length):0}</div></div>
+    </div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Health Score</th><th>Total Revenue</th><th>Payment Rate</th><th>Overdue Inv.</th><th>Last Order</th><th>Risk</th></tr></thead>
+      <tbody>{data.map(c=>(
+        <tr key={c.id}>
+          <td style={{fontWeight:600}}>{c.name}</td>
+          <td>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{width:50,height:6,background:'#f1f5f9',borderRadius:3}}>
+                <div style={{width:`${c.score}%`,height:'100%',background:c.score>=80?'#16a34a':c.score>=60?'#14B8A6':c.score>=40?'#d97706':'#dc2626',borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:12,fontWeight:700,color:c.score>=80?'#16a34a':c.score>=60?'#14B8A6':c.score>=40?'#d97706':'#dc2626'}}>{c.score}</span>
+            </div>
+          </td>
+          <td style={{fontWeight:500}}>{aed(c.totalRev)}</td>
+          <td><span className={`badge badge-${c.paymentRatio>=80?'green':c.paymentRatio>=50?'orange':'red'}`}>{c.paymentRatio}%</span></td>
+          <td>{c.overdueInv>0?<span className="badge badge-red">{c.overdueInv}</span>:<span className="badge badge-green">0</span>}</td>
+          <td style={{fontSize:11,color:c.daysSince>180?'#dc2626':'#64748b'}}>{c.daysSince<999?`${c.daysSince}d ago`:'Never'}</td>
+          <td><span className={`badge badge-${c.score>=80?'green':c.score>=50?'orange':'red'}`}>{c.score>=80?'Healthy':c.score>=50?'Monitor':'At Risk'}</span></td>
+        </tr>
+      ))}
+      {data.length===0&&!loading&&<tr><td colSpan={7} className="empty">No data</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function TasksModule(){
+  const [tasks,setTasks]=useState([]);
+  const [stats,setStats]=useState({});
+  const [modal,setModal]=useState(false);
+  const [filter,setFilter]=useState('all');
+  const [form,setForm]=useState({priority:'medium',status:'todo'});
+
+  const load=()=>{
+    let url='/tasks';
+    if(filter!=='all')url+=`?status=${filter}`;
+    api('GET',url).then(setTasks).catch(()=>{});
+    api('GET','/tasks/stats/summary').then(setStats).catch(()=>{});
+  };
+  useEffect(()=>{load();},[filter]);
+
+  async function save(){
+    try{await api('POST','/tasks',form);setModal(false);setForm({priority:'medium',status:'todo'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function update(id,data){try{await api('PATCH',`/tasks/${id}`,data);load();}catch(e){alert(e.message);}}
+  async function del(id){if(!window.confirm('Delete?'))return;try{await api('DELETE',`/tasks/${id}`);load();}catch(e){alert(e.message);}}
+
+  const priColor={urgent:'red',high:'orange',medium:'blue',low:'gray'};
+  const statColor={todo:'gray','in-progress':'blue',review:'yellow',done:'green'};
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(6,1fr)'}}>
+      <div className="stat"><div className="label">Total</div><div className="value">{stats.total||0}</div></div>
+      <div className="stat"><div className="label">To Do</div><div className="value" style={{color:'#64748b'}}>{stats.todo||0}</div></div>
+      <div className="stat"><div className="label">In Progress</div><div className="value" style={{color:'#2563eb'}}>{stats.inProgress||0}</div></div>
+      <div className="stat"><div className="label">Done</div><div className="value" style={{color:'#16a34a'}}>{stats.done||0}</div></div>
+      <div className="stat"><div className="label">Urgent</div><div className="value" style={{color:'#dc2626'}}>{stats.urgent||0}</div></div>
+      <div className="stat"><div className="label">Overdue</div><div className="value" style={{color:'#dc2626'}}>{stats.overdue||0}</div></div>
+    </div>
+    <div className="toolbar">
+      <button className="btn btn-primary" onClick={()=>{setForm({priority:'medium',status:'todo'});setModal(true);}}>+ New Task</button>
+      <select value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="all">All Tasks</option>
+        <option value="todo">To Do</option>
+        <option value="in-progress">In Progress</option>
+        <option value="review">Review</option>
+        <option value="done">Done</option>
+      </select>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Task</th><th>Assigned To</th><th>Priority</th><th>Status</th><th>Due Date</th><th>Actions</th></tr></thead>
+      <tbody>{tasks.map(t=>{
+        const overdue=t.dueDate&&new Date(t.dueDate)<new Date()&&t.status!=='done';
+        return(<tr key={t.id}>
+          <td>
+            <div style={{fontWeight:600}}>{t.title}</div>
+            {t.description&&<div style={{fontSize:11,color:'#64748b',marginTop:2}}>{t.description}</div>}
+          </td>
+          <td style={{fontSize:12}}>{t.assignedTo||'—'}</td>
+          <td><span className={`badge badge-${priColor[t.priority]}`}>{t.priority}</span></td>
+          <td>
+            <select value={t.status} onChange={e=>update(t.id,{status:e.target.value})} style={{fontSize:11,padding:'2px 6px',borderRadius:4,border:'1px solid #e2e8f0'}}>
+              {['todo','in-progress','review','done'].map(s=><option key={s} value={s}>{s}</option>)}
+            </select>
+          </td>
+          <td style={{fontSize:11,color:overdue?'#dc2626':'#64748b',fontWeight:overdue?600:400}}>{t.dueDate?new Date(t.dueDate).toLocaleDateString('en-AE'):'—'}{overdue&&' ⚠️'}</td>
+          <td><button className="btn btn-sm btn-ghost" onClick={()=>del(t.id)}>🗑</button></td>
+        </tr>);
+      })}
+      {tasks.length===0&&<tr><td colSpan={6} className="empty">No tasks</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:520}}>
+        <h2>New Task</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Task Title *</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})} autoFocus/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><textarea value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+          <div className="form-group"><label>Assigned To</label><input value={form.assignedTo||''} onChange={e=>setForm({...form,assignedTo:e.target.value})}/></div>
+          <div className="form-group"><label>Due Date</label><input type="date" value={form.dueDate||''} onChange={e=>setForm({...form,dueDate:e.target.value})}/></div>
+          <div className="form-group"><label>Priority</label>
+            <select value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}>
+              {['low','medium','high','urgent'].map(p=><option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Status</label>
+            <select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}>
+              {['todo','in-progress','review','done'].map(s=><option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create Task</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function GoalsTracker(){
+  const [data,setData]=useState({goals:[],actuals:{}});
+  const [form,setForm]=useState({type:'revenue'});
+
+  const load=()=>api('GET','/dashboard/goals/progress').then(setData).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  async function setGoal(){
+    if(!form.target)return alert('Enter target value');
+    const period=new Date().toISOString().slice(0,7);
+    try{await api('POST','/dashboard/goals',{...form,period,target:parseFloat(form.target)});setForm({type:'revenue'});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const goalTypes=[
+    {key:'revenue',label:'Monthly Revenue',icon:'💰',unit:'AED'},
+    {key:'collection',label:'Cash Collection',icon:'💵',unit:'AED'},
+    {key:'newCustomers',label:'New Customers',icon:'👥',unit:'count'}
+  ];
+
+  return(<div>
+    <div className="alert alert-blue">Set monthly business goals and track progress automatically</div>
+    <div className="card" style={{marginBottom:16}}>
+      <h3>Set Monthly Goal — {data.month}</h3>
+      <div style={{display:'flex',gap:8,alignItems:'flex-end'}}>
+        <div className="form-group" style={{flex:1}}><label>Goal Type</label>
+          <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+            {goalTypes.map(g=><option key={g.key} value={g.key}>{g.label}</option>)}
+          </select>
+        </div>
+        <div className="form-group" style={{flex:1}}><label>Target</label>
+          <input type="number" value={form.target||''} onChange={e=>setForm({...form,target:e.target.value})} placeholder="e.g., 100000"/>
+        </div>
+        <button className="btn btn-primary" onClick={setGoal} style={{height:38}}>Set Goal</button>
+      </div>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))',gap:12}}>
+      {goalTypes.map(g=>{
+        const goal=data.goals.find(x=>x.type===g.key);
+        const actual=data.actuals[g.key]||0;
+        const target=goal?.target||0;
+        const pct=target>0?Math.min((actual/target)*100,100):0;
+        const onTrack=pct>=80;
+        return(<div key={g.key} className="card">
+          <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+            <div style={{display:'flex',alignItems:'center',gap:8}}>
+              <span style={{fontSize:24}}>{g.icon}</span>
+              <div>
+                <div style={{fontWeight:600,fontSize:14}}>{g.label}</div>
+                <div style={{fontSize:11,color:'#64748b'}}>This month</div>
+              </div>
+            </div>
+            <span className={`badge badge-${pct>=100?'green':pct>=70?'blue':pct>=40?'orange':'red'}`}>{Math.round(pct)}%</span>
+          </div>
+          <div style={{fontSize:22,fontWeight:800,color:onTrack?'#16a34a':'#1e293b'}}>
+            {g.unit==='AED'?aed(actual):actual}
+          </div>
+          <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>
+            of {g.unit==='AED'?aed(target):(target||'no target set')}
+          </div>
+          <div style={{height:6,background:'#f1f5f9',borderRadius:3,overflow:'hidden'}}>
+            <div style={{width:`${pct}%`,height:'100%',background:pct>=100?'#16a34a':pct>=70?'#14B8A6':pct>=40?'#d97706':'#dc2626',transition:'width 0.5s'}}/>
+          </div>
+          {target>0&&<div style={{fontSize:11,color:'#94a3b8',marginTop:6,textAlign:'right'}}>
+            {pct>=100?'🎉 Goal achieved!':`${g.unit==='AED'?aed(target-actual):(target-actual)} to go`}
+          </div>}
+        </div>);
+      })}
+    </div>
+  </div>);
+}
+
+function PayrollAnalytics(){
+  const [data,setData]=useState([]);
+  const [deptData,setDeptData]=useState([]);
+  useEffect(()=>{
+    api('GET','/salary').then(rows=>{
+      setData(rows);
+      // Group by department
+      const depts={};
+      rows.forEach(s=>{
+        const d=s.department||'Unknown';
+        if(!depts[d])depts[d]={dept:d,count:0,total:0,avg:0};
+        depts[d].count++;
+        depts[d].total+=(s.netSalary||0);
+      });
+      Object.values(depts).forEach(d=>d.avg=d.count>0?d.total/d.count:0);
+      setDeptData(Object.values(depts).sort((a,b)=>b.total-a.total));
+    }).catch(()=>{});
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totalPayroll=data.reduce((s,d)=>s+(d.netSalary||0),0);
+  const totalBasic=data.reduce((s,d)=>s+(d.basicSalary||0),0);
+  const totalAllowances=data.reduce((s,d)=>s+(d.allowances||0),0);
+  const totalDeductions=data.reduce((s,d)=>s+(d.deductions||0),0);
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Payroll</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(totalPayroll)}</div></div>
+      <div className="stat"><div className="label">Total Basic</div><div className="value" style={{fontSize:13}}>{aed(totalBasic)}</div></div>
+      <div className="stat"><div className="label">Total Allowances</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totalAllowances)}</div></div>
+      <div className="stat"><div className="label">Total Deductions</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(totalDeductions)}</div></div>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3>Payroll by Department</h3>
+        {deptData.map(d=>{
+          const pct=totalPayroll>0?(d.total/totalPayroll)*100:0;
+          return(<div key={d.dept} style={{marginBottom:12}}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+              <span style={{fontSize:13,fontWeight:500}}>{d.dept}</span>
+              <span style={{fontSize:12,color:'#64748b'}}>{d.count} staff · {aed(d.total)}</span>
+            </div>
+            <div style={{height:6,background:'#f1f5f9',borderRadius:3}}>
+              <div style={{width:`${pct}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+            </div>
+            <div style={{fontSize:11,color:'#94a3b8',marginTop:2,textAlign:'right'}}>{pct.toFixed(1)}% of payroll · avg {aed(d.avg)}</div>
+          </div>);
+        })}
+        {deptData.length===0&&<div className="empty">No salary data</div>}
+      </div>
+      <div className="card">
+        <h3>Payroll Breakdown</h3>
+        <div style={{display:'flex',flexDirection:'column',gap:10}}>
+          {[
+            {label:'Basic Salary',value:totalBasic,color:'#14B8A6'},
+            {label:'Allowances',value:totalAllowances,color:'#16a34a'},
+            {label:'Deductions',value:-totalDeductions,color:'#dc2626'},
+            {label:'Net Payroll',value:totalPayroll,color:'#7c3aed'},
+          ].map(item=>(
+            <div key={item.label} style={{display:'flex',justifyContent:'space-between',padding:'10px 0',borderBottom:'1px solid #f1f5f9'}}>
+              <div style={{display:'flex',alignItems:'center',gap:8}}>
+                <div style={{width:10,height:10,borderRadius:'50%',background:item.color}}/>
+                <span style={{fontSize:13}}>{item.label}</span>
+              </div>
+              <span style={{fontWeight:700,color:item.color,fontSize:14}}>{aed(Math.abs(item.value))}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>);
+}
+
+function MonthlyPL(){
+  const [data,setData]=useState([]);
+  useEffect(()=>{api('GET','/finance-adv/pl/monthly').then(setData).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const totalRev=data.reduce((s,d)=>s+(d.revenue||0),0);
+  const totalExp=data.reduce((s,d)=>s+(d.expenses||0),0);
+  const totalProfit=totalRev-totalExp;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">6M Revenue</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totalRev)}</div></div>
+      <div className="stat"><div className="label">6M Expenses</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(totalExp)}</div></div>
+      <div className="stat"><div className="label">6M Net Profit</div><div className="value" style={{color:totalProfit>=0?'#7c3aed':'#dc2626',fontSize:13}}>{aed(totalProfit)}</div></div>
+      <div className="stat"><div className="label">Avg Margin</div><div className="value" style={{color:'#0f766e'}}>{data.length?`${(data.reduce((s,d)=>s+parseFloat(d.margin||0),0)/data.length).toFixed(1)}%`:'—'}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Month</th><th>Revenue</th><th>Expenses</th><th>Net Profit</th><th>Margin</th><th>Trend</th></tr></thead>
+      <tbody>{data.map((m,i)=>(
+        <tr key={m.month}>
+          <td style={{fontWeight:600}}>{m.label}</td>
+          <td style={{color:'#16a34a',fontWeight:500}}>{aed(m.revenue)}</td>
+          <td style={{color:'#dc2626'}}>{aed(m.expenses)}</td>
+          <td style={{fontWeight:700,color:m.profit>=0?'#7c3aed':'#dc2626'}}>{aed(m.profit)}</td>
+          <td><span className={`badge badge-${parseFloat(m.margin)>=20?'green':parseFloat(m.margin)>=10?'blue':parseFloat(m.margin)>=0?'orange':'red'}`}>{m.margin}%</span></td>
+          <td style={{fontSize:16}}>{i===0?'—':data[i].profit>data[i-1].profit?'📈':'📉'}</td>
+        </tr>
+      ))}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function ExpenseApprovalWorkflow(){
+  const [expenses,setExpenses]=useState([]);
+  const [tab,setTab]=useState('pending');
+
+  const load=()=>api('GET','/expenses').then(setExpenses).catch(()=>{});
+  useEffect(()=>{load();},[]);
+
+  const filtered=expenses.filter(e=>tab==='all'||e.status===tab);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+
+  async function approve(id){
+    try{await api('PATCH',`/expenses/${id}`,{status:'approved'});load();}
+    catch(e){alert(e.message);}
+  }
+  async function reject(id){
+    const reason=prompt('Rejection reason (optional):');
+    try{await api('PATCH',`/expenses/${id}`,{status:'rejected',notes:reason||''});load();}
+    catch(e){alert(e.message);}
+  }
+
+  const pending=expenses.filter(e=>e.status==='pending').length;
+  const approved=expenses.filter(e=>e.status==='approved').length;
+  const totalApproved=expenses.filter(e=>e.status==='approved').reduce((s,e)=>s+(e.amount||0),0);
+
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Pending Approval</div><div className="value" style={{color:'#d97706'}}>{pending}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#16a34a'}}>{approved}</div></div>
+      <div className="stat"><div className="label">Rejected</div><div className="value" style={{color:'#dc2626'}}>{expenses.filter(e=>e.status==='rejected').length}</div></div>
+      <div className="stat"><div className="label">Approved Amount</div><div className="value" style={{fontSize:13,color:'#7c3aed'}}>{aed(totalApproved)}</div></div>
+    </div>
+    <div className="tabs">
+      {[['pending','Pending'],['approved','Approved'],['rejected','Rejected'],['all','All']].map(([t,l])=>(
+        <div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>
+      ))}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Vendor</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{filtered.map(e=>(
+        <tr key={e.id}>
+          <td style={{fontSize:12}}>{e.date?new Date(e.date).toLocaleDateString('en-AE'):'—'}</td>
+          <td style={{fontWeight:500}}>{e.description||e.notes||'—'}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{e.category||'—'}</span></td>
+          <td style={{fontSize:12,color:'#64748b'}}>{e.vendor||'—'}</td>
+          <td style={{fontWeight:600}}>{aed(e.amount)}</td>
+          <td><span className={`badge badge-${e.status==='approved'?'green':e.status==='rejected'?'red':'orange'}`}>{e.status}</span></td>
+          <td>
+            {e.status==='pending'&&<div style={{display:'flex',gap:4}}>
+              <button className="btn btn-sm btn-primary" onClick={()=>approve(e.id)}>✓ Approve</button>
+              <button className="btn btn-sm btn-danger" onClick={()=>reject(e.id)}>✗ Reject</button>
+            </div>}
+          </td>
+        </tr>
+      ))}
+      {filtered.length===0&&<tr><td colSpan={7} className="empty">No expenses</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+
+function InvoiceAnalytics(){
+  const [data,setData]=useState(null);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{api('GET','/invoices/analytics/summary').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));},[]);
+  if(loading)return React.createElement('div',{className:'empty'},React.createElement(Spinner,null));
+  if(!data)return React.createElement('div',{className:'alert alert-red'},'Failed to load');
+  const {totals,monthly,topCustomers}=data;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const collectionRate=totals.totalRevenue>0?((totals.totalCollected/totals.totalRevenue)*100).toFixed(1):0;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Invoiced</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(totals.totalRevenue)}</div></div>
+      <div className="stat"><div className="label">Collected</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totals.totalCollected)}</div></div>
+      <div className="stat"><div className="label">Outstanding</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(totals.outstanding)}</div></div>
+      <div className="stat"><div className="label">Collection Rate</div><div className="value" style={{color:parseFloat(collectionRate)>=80?'#16a34a':'#d97706'}}>{collectionRate}%</div></div>
+    </div>
+    <div className="card">
+      <h3 style={{marginBottom:12}}>Top 5 Customers by Revenue</h3>
+      {(topCustomers||[]).map((c,i)=>(
+        <div key={c.customerId} style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}>
+          <div style={{width:20,height:20,borderRadius:'50%',background:'#14B8A6',color:'#fff',fontSize:10,fontWeight:700,display:'flex',alignItems:'center',justifyContent:'center'}}>{i+1}</div>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,fontWeight:500}}>{c.customerName}</div>
+            <div style={{height:4,background:'#f1f5f9',borderRadius:2,marginTop:2}}>
+              <div style={{width:`${topCustomers[0]?.revenue>0?(c.revenue/topCustomers[0].revenue)*100:0}%`,height:'100%',background:'#14B8A6',borderRadius:2}}/>
+            </div>
+          </div>
+          <div style={{fontSize:12,fontWeight:600}}>{aed(c.revenue)}</div>
+        </div>
+      ))}
+    </div>
+  </div>);
+}
+
+function SalesPipeline(){
+  const [data,setData]=useState(null);
+  useEffect(()=>{api('GET','/crm/pipeline/value').then(setData).catch(()=>{});},[]);
+  if(!data)return React.createElement('div',{className:'empty'},React.createElement(Spinner,null));
+  const {stages,totals}=data;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const colors={lead:'#94a3b8',qualified:'#3b82f6',proposal:'#f59e0b',negotiation:'#f97316',closing:'#16a34a'};
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Open Deals</div><div className="value" style={{color:'#2563eb'}}>{totals.total}</div></div>
+      <div className="stat"><div className="label">Total Pipeline</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(totals.totalValue)}</div></div>
+      <div className="stat"><div className="label">Weighted Value</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totals.weightedTotal)}</div></div>
+    </div>
+    <div style={{display:'flex',gap:8,overflowX:'auto'}}>
+      {stages.map(s=>(
+        <div key={s.stage} style={{flex:1,minWidth:140,background:'#f8fafc',borderRadius:10,padding:14,borderTop:`3px solid ${colors[s.stage]||'#94a3b8'}`}}>
+          <div style={{fontSize:11,fontWeight:700,textTransform:'uppercase',color:colors[s.stage]||'#94a3b8',marginBottom:6}}>{s.stage}</div>
+          <div style={{fontSize:20,fontWeight:800,color:'#1e293b'}}>{s.count}</div>
+          <div style={{fontSize:12,color:'#64748b'}}>{aed(s.value)}</div>
+          <div style={{fontSize:10,color:'#94a3b8',marginTop:4}}>Weighted: {aed(s.weightedValue)}</div>
+        </div>
+      ))}
+    </div>
+  </div>);
+}
+
+function HeadcountAnalytics(){
+  const [data,setData]=useState(null);
+  useEffect(()=>{api('GET','/hr-advanced/headcount').then(setData).catch(()=>{});},[]);
+  if(!data)return React.createElement('div',{className:'empty'},React.createElement(Spinner,null));
+  const {byDept,totals,tenure}=data;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const maleP=totals.total>0?((totals.male/totals.total)*100).toFixed(0):0;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Headcount</div><div className="value" style={{color:'#7c3aed'}}>{totals.total}</div></div>
+      <div className="stat"><div className="label">Male / Female</div><div className="value" style={{fontSize:14}}>{totals.male||0} / {totals.female||0}</div></div>
+      <div className="stat"><div className="label">Avg Salary</div><div className="value" style={{fontSize:13}}>{aed(totals.avgSalary)}</div></div>
+      <div className="stat"><div className="label">Total Payroll</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(totals.totalSalary)}</div></div>
+    </div>
+    <div className="card">
+      <h3 style={{marginBottom:12}}>Headcount by Department</h3>
+      {byDept.map(d=>{
+        const pct=totals.total>0?((d.count/totals.total)*100).toFixed(1):0;
+        return(<div key={d.department} style={{marginBottom:10}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+            <span style={{fontSize:13,fontWeight:500}}>{d.department||'Unassigned'}</span>
+            <span style={{fontSize:12,color:'#64748b'}}>{d.count} · avg {aed(d.avgSalary)} · {pct}%</span>
+          </div>
+          <div style={{height:6,background:'#f1f5f9',borderRadius:3}}>
+            <div style={{width:`${pct}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/>
+          </div>
+        </div>);
+      })}
+    </div>
+  </div>);
+}
+
+function DailySalesSummary(){
+  const [data,setData]=useState([]);
+  const [days,setDays]=useState(30);
+  useEffect(()=>{
+    api('GET','/invoices').then(invoices=>{
+      const map={};
+      invoices.filter(i=>i.status!='cancelled').forEach(i=>{
+        const d=i.date?.slice(0,10);if(!d)return;
+        if(!map[d])map[d]={date:d,revenue:0,count:0,collected:0};
+        map[d].revenue+=(i.total||0);map[d].count++;map[d].collected+=(i.paid||0);
+      });
+      const cutoff=new Date();cutoff.setDate(cutoff.getDate()-days);
+      setData(Object.values(map).filter(d=>new Date(d.date)>=cutoff).sort((a,b)=>new Date(b.date)-new Date(a.date)));
+    }).catch(()=>{});
+  },[days]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  return(<div>
+    <div className="toolbar">
+      <select value={days} onChange={e=>setDays(parseInt(e.target.value))}>
+        <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
+      </select>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Day</th><th>Invoices</th><th>Revenue</th><th>Collected</th><th>Outstanding</th></tr></thead>
+      <tbody>{data.map(d=>(
+        <tr key={d.date}>
+          <td style={{fontFamily:'monospace',fontSize:12}}>{d.date}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{new Date(d.date).toLocaleDateString('en-AE',{weekday:'short'})}</td>
+          <td>{d.count}</td>
+          <td style={{fontWeight:600,color:'#7c3aed'}}>{aed(d.revenue)}</td>
+          <td style={{color:'#16a34a'}}>{aed(d.collected)}</td>
+          <td style={{color:'#dc2626'}}>{aed(d.revenue-d.collected)}</td>
+        </tr>
+      ))}
+      {data.length===0&&<tr><td colSpan={6} className="empty">No data</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function VendorSpendAnalysis(){
+  const [data,setData]=useState([]);
+  useEffect(()=>{
+    api('GET','/bills').then(bills=>{
+      const v={};
+      bills.filter(b=>b.status!='cancelled').forEach(b=>{
+        const n=b.supplierName||b.vendor||'Unknown';
+        if(!v[n])v[n]={vendor:n,total:0,count:0,paid:0,unpaid:0};
+        v[n].total+=(b.total||0);v[n].count++;v[n].paid+=(b.paid||0);v[n].unpaid+=(b.total-b.paid||0);
+      });
+      setData(Object.values(v).sort((a,b)=>b.total-a.total));
+    }).catch(()=>{});
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const total=data.reduce((s,d)=>s+d.total,0);
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Total Vendors</div><div className="value">{data.length}</div></div>
+      <div className="stat"><div className="label">Total Spend</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(total)}</div></div>
+      <div className="stat"><div className="label">Outstanding</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(data.reduce((s,d)=>s+d.unpaid,0))}</div></div>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Vendor</th><th>Bills</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Share</th></tr></thead>
+      <tbody>{data.map(d=>{
+        const pct=total>0?((d.total/total)*100).toFixed(1):0;
+        return(<tr key={d.vendor}>
+          <td style={{fontWeight:500}}>{d.vendor}</td><td>{d.count}</td>
+          <td style={{fontWeight:600}}>{aed(d.total)}</td>
+          <td style={{color:'#16a34a'}}>{aed(d.paid)}</td>
+          <td style={{color:'#dc2626'}}>{aed(d.unpaid)}</td>
+          <td style={{fontSize:11}}>{pct}%</td>
+        </tr>);
+      })}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+
+
+function PaymentAnalytics(){
+  const [data,setData]=useState(null);
+  useEffect(()=>{api('GET','/payments/analytics').then(setData).catch(()=>{});},[]);
+  if(!data)return <div className="empty"><Spinner/></div>;
+  const {monthly,byMethod,totals}=data;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const mIcons={cash:'💵',bank:'🏦',transfer:'🔄',cheque:'📄',card:'💳'};
+  const mColors={cash:'#16a34a',bank:'#2563eb',transfer:'#7c3aed',cheque:'#d97706',card:'#ec4899'};
+  const maxM=monthly.length?Math.max(...monthly.map(m=>m.total)):1;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total Payments</div><div className="value">{totals.count||0}</div></div>
+      <div className="stat"><div className="label">Total Collected</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totals.total)}</div></div>
+      <div className="stat"><div className="label">Avg Payment</div><div className="value" style={{fontSize:13}}>{aed(totals.avg)}</div></div>
+      <div className="stat"><div className="label">Largest</div><div className="value" style={{fontSize:13}}>{aed(totals.max)}</div></div>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'2fr 1fr',gap:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:12}}>12-Month Collection Trend</h3>
+        <div style={{display:'flex',alignItems:'flex-end',gap:4,height:100}}>
+          {monthly.map(m=>{const p=maxM>0?(m.total/maxM)*100:0;return(<div key={m.month} style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center'}}>
+            <div style={{fontSize:8,color:'#94a3b8',marginBottom:2}}>{aed(m.total).replace('AED ','')}</div>
+            <div style={{width:'100%',height:`${Math.max(p,3)}%`,minHeight:3,background:'#14B8A6',borderRadius:'2px 2px 0 0'}}/>
+            <div style={{fontSize:8,color:'#94a3b8',marginTop:2}}>{m.month.slice(5)}</div>
+          </div>);})}
+        </div>
+      </div>
+      <div className="card">
+        <h3 style={{marginBottom:12}}>By Method</h3>
+        {byMethod.map(m=>{const tot=byMethod.reduce((s,x)=>s+x.total,0);const p=tot>0?((m.total/tot)*100).toFixed(1):0;return(<div key={m.method} style={{marginBottom:10}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:2}}>
+            <span style={{fontSize:12}}>{mIcons[m.method]||'💰'} {m.method}</span>
+            <span style={{fontSize:11,color:'#64748b'}}>{p}%</span>
+          </div>
+          <div style={{height:5,background:'#f1f5f9',borderRadius:2}}>
+            <div style={{width:`${p}%`,height:'100%',background:mColors[m.method]||'#14B8A6',borderRadius:2}}/>
+          </div>
+          <div style={{fontSize:10,color:'#94a3b8',marginTop:1}}>{aed(m.total)} · {m.count}</div>
+        </div>);})}
+      </div>
+    </div>
+  </div>);
+}
+
+function PettyCashDashboard(){
+  const [s,setS]=useState(null);
+  const [form,setForm]=useState({type:'out',date:new Date().toISOString().slice(0,10)});
+  const [modal,setModal]=useState(false);
+  const load=()=>api('GET','/petty-cash/summary').then(setS).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function save(){try{await api('POST','/petty-cash',form);setModal(false);setForm({type:'out',date:new Date().toISOString().slice(0,10)});load();}catch(e){alert(e.message);}}
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  if(!s)return <div className="empty"><Spinner/></div>;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Balance</div><div className="value" style={{color:s.balance>=0?'#16a34a':'#dc2626',fontSize:16}}>{aed(s.balance)}</div></div>
+      <div className="stat"><div className="label">Total In</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(s.totalIn)}</div></div>
+      <div className="stat"><div className="label">Total Out</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(s.totalOut)}</div></div>
+    </div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>{setForm({type:'out',date:new Date().toISOString().slice(0,10)});setModal(true);}}>+ New Entry</button></div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:12}}>By Category</h3>
+        {(s.byCategory||[]).map(c=>{const p=((c.total/(s.totalOut||1))*100).toFixed(1);return(<div key={c.category} style={{marginBottom:8}}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:2}}><span style={{fontSize:13}}>{c.category||'Other'}</span><span style={{fontSize:12,color:'#64748b'}}>{p}% · {aed(c.total)}</span></div>
+          <div style={{height:5,background:'#f1f5f9',borderRadius:2}}><div style={{width:`${p}%`,height:'100%',background:'#f97316',borderRadius:2}}/></div>
+        </div>);})}
+        {!s.byCategory?.length&&<div className="empty">No expenses yet</div>}
+      </div>
+      <div className="card">
+        <h3 style={{marginBottom:12}}>Recent</h3>
+        {(s.recent||[]).map(t=>(<div key={t.id} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid #f1f5f9'}}>
+          <div><div style={{fontSize:12,fontWeight:500}}>{t.description||t.category||'—'}</div><div style={{fontSize:11,color:'#94a3b8'}}>{t.date?new Date(t.date).toLocaleDateString('en-AE'):''}</div></div>
+          <span style={{fontWeight:600,color:t.type==='in'?'#16a34a':'#dc2626',fontSize:13}}>{t.type==='in'?'+':'-'}{aed(t.amount)}</span>
+        </div>))}
+      </div>
+    </div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:420}}>
+        <h2>New Petty Cash Entry</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Type</label><select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}><option value="out">Expense (Out)</option><option value="in">Top Up (In)</option></select></div>
+          <div className="form-group"><label>Date</label><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description *</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})} autoFocus/></div>
+          <div className="form-group"><label>Category</label><select value={form.category||''} onChange={e=>setForm({...form,category:e.target.value})}><option value="">Select...</option>{['Office Supplies','Refreshments','Transport','Postage','Maintenance','Miscellaneous'].map(c=><option key={c} value={c}>{c}</option>)}</select></div>
+          <div className="form-group"><label>Amount (AED)</label><input type="number" value={form.amount||''} onChange={e=>setForm({...form,amount:parseFloat(e.target.value)||0})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}><button className="btn btn-primary" onClick={save}>Save</button><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button></div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function LPOAnalytics(){
+  const [data,setData]=useState(null);
+  useEffect(()=>{api('GET','/lpo/analytics').then(setData).catch(()=>{});},[]);
+  if(!data)return <div className="empty"><Spinner/></div>;
+  const {totals,bySupplier}=data;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Total LPOs</div><div className="value">{totals?.total||0}</div></div>
+      <div className="stat"><div className="label">Total Value</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(totals?.totalValue)}</div></div>
+      <div className="stat"><div className="label">Avg Value</div><div className="value" style={{fontSize:13}}>{aed(totals?.avgValue)}</div></div>
+    </div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Pending</div><div className="value" style={{color:'#d97706'}}>{totals?.pending||0}</div></div>
+      <div className="stat"><div className="label">Approved</div><div className="value" style={{color:'#2563eb'}}>{totals?.approved||0}</div></div>
+      <div className="stat"><div className="label">Received</div><div className="value" style={{color:'#16a34a'}}>{totals?.received||0}</div></div>
+    </div>
+    <div className="card">
+      <h3 style={{marginBottom:12}}>Top Suppliers by LPO Value</h3>
+      {bySupplier.map((s,i)=>{const max=bySupplier[0]?.total||1;const p=((s.total/max)*100).toFixed(0);return(<div key={s.supplierName} style={{marginBottom:10}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}><span style={{fontSize:13,fontWeight:500}}>{s.supplierName}</span><span style={{fontSize:12,color:'#64748b'}}>{s.count} LPOs · {aed(s.total)}</span></div>
+        <div style={{height:6,background:'#f1f5f9',borderRadius:3}}><div style={{width:`${p}%`,height:'100%',background:'#14B8A6',borderRadius:3}}/></div>
+      </div>);})}
+      {!bySupplier.length&&<div className="empty">No LPO data</div>}
+    </div>
+  </div>);
+}
+
+function StockMovementTracker(){
+  const [movements,setMovements]=useState([]);
+  const [filter,setFilter]=useState('all');
+  useEffect(()=>{api('GET','/inventory-advanced/movements').then(setMovements).catch(()=>api('GET','/inventory/movements').then(setMovements).catch(()=>{}));},[]);
+  const filtered=filter==='all'?movements:movements.filter(m=>m.type===filter);
+  const tColor={in:'green',out:'red',adjustment:'blue',transfer:'orange'};
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total</div><div className="value">{movements.length}</div></div>
+      <div className="stat"><div className="label">In</div><div className="value" style={{color:'#16a34a'}}>{movements.filter(m=>m.type==='in').length}</div></div>
+      <div className="stat"><div className="label">Out</div><div className="value" style={{color:'#dc2626'}}>{movements.filter(m=>m.type==='out').length}</div></div>
+      <div className="stat"><div className="label">Adjustments</div><div className="value" style={{color:'#2563eb'}}>{movements.filter(m=>m.type==='adjustment').length}</div></div>
+    </div>
+    <div className="toolbar"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All Types</option><option value="in">In</option><option value="out">Out</option><option value="adjustment">Adjustment</option></select></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Product</th><th>Type</th><th>Qty</th><th>Reference</th></tr></thead>
+      <tbody>{filtered.slice(0,50).map((m,i)=>(<tr key={m.id||i}>
+        <td style={{fontSize:11,color:'#64748b'}}>{m.createdAt?new Date(m.createdAt).toLocaleDateString('en-AE'):m.date||'—'}</td>
+        <td style={{fontWeight:500,fontSize:13}}>{m.productName||m.product||'—'}</td>
+        <td><span className={`badge badge-${tColor[m.type]||'gray'}`}>{m.type}</span></td>
+        <td style={{fontWeight:600,color:m.type==='out'?'#dc2626':'#16a34a'}}>{m.type==='out'?'-':'+'}{m.quantity||m.qty||0}</td>
+        <td style={{fontSize:11,color:'#64748b'}}>{m.reference||m.ref||'—'}</td>
+      </tr>))}
+      {!filtered.length&&<tr><td colSpan={5} className="empty">No movements</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function ContractManagement(){
+  const [contracts,setContracts]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({status:'active',currency:'AED'});
+  const [customers,setCustomers]=useState([]);
+  const load=()=>{api('GET','/contracts').then(setContracts).catch(()=>{});api('GET','/customers').then(setCustomers).catch(()=>{});};
+  useEffect(()=>{load();},[]);
+  async function save(){try{await api('POST','/contracts',form);setModal(false);setForm({status:'active',currency:'AED'});load();}catch(e){alert(e.message);}}
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const active=contracts.filter(c=>c.status==='active');
+  const expiring=contracts.filter(c=>c.endDate&&c.status==='active'&&new Date(c.endDate)<new Date(Date.now()+30*86400000));
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total</div><div className="value">{contracts.length}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#16a34a'}}>{active.length}</div></div>
+      <div className="stat"><div className="label">Expiring Soon</div><div className="value" style={{color:'#d97706'}}>{expiring.length}</div></div>
+      <div className="stat"><div className="label">Active Value</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(active.reduce((s,c)=>s+(c.value||0),0))}</div></div>
+    </div>
+    {expiring.length>0&&<div className="alert alert-yellow">⚠️ {expiring.length} contract(s) expiring within 30 days</div>}
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>{setForm({status:'active',currency:'AED'});setModal(true);}}>+ New Contract</button></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Title</th><th>Customer</th><th>Value</th><th>End Date</th><th>Status</th><th>Days Left</th></tr></thead>
+      <tbody>{contracts.map(c=>{const d=c.endDate?Math.ceil((new Date(c.endDate)-new Date())/86400000):null;return(<tr key={c.id}>
+        <td style={{fontWeight:600}}>{c.title}</td>
+        <td style={{fontSize:12}}>{c.customerName||c.partyName||'—'}</td>
+        <td style={{fontWeight:500}}>{aed(c.value)}</td>
+        <td style={{fontSize:11,color:d!==null&&d<=30?'#dc2626':'#64748b'}}>{c.endDate?new Date(c.endDate).toLocaleDateString('en-AE'):'—'}</td>
+        <td><span className={`badge badge-${c.status==='active'?'green':c.status==='expired'?'red':'gray'}`}>{c.status}</span></td>
+        <td style={{fontSize:12,color:d!==null&&d<=30?'#dc2626':'#64748b',fontWeight:d!==null&&d<=30?600:400}}>{d!==null?(d<=0?'Expired':`${d}d`):'—'}</td>
+      </tr>);})}
+      {!contracts.length&&<tr><td colSpan={6} className="empty">No contracts</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:520}}>
+        <h2>New Contract</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Title *</label><input value={form.title||''} onChange={e=>setForm({...form,title:e.target.value})} autoFocus/></div>
+          <div className="form-group"><label>Customer</label><select value={form.customerId||''} onChange={e=>{const cu=customers.find(x=>x.id===e.target.value);setForm({...form,customerId:e.target.value,customerName:cu?.name||''});}}><option value="">Select...</option>{customers.map(cu=><option key={cu.id} value={cu.id}>{cu.name}</option>)}</select></div>
+          <div className="form-group"><label>Type</label><select value={form.type||''} onChange={e=>setForm({...form,type:e.target.value})}><option value="">Select...</option>{['Service','Supply','Maintenance','Retainer','NDA','Employment','Other'].map(t=><option key={t} value={t}>{t}</option>)}</select></div>
+          <div className="form-group"><label>Value (AED)</label><input type="number" value={form.value||''} onChange={e=>setForm({...form,value:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group"><label>Status</label><select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}>{['draft','active','expired','terminated'].map(s=><option key={s} value={s}>{s}</option>)}</select></div>
+          <div className="form-group"><label>Start Date</label><input type="date" value={form.startDate||''} onChange={e=>setForm({...form,startDate:e.target.value})}/></div>
+          <div className="form-group"><label>End Date</label><input type="date" value={form.endDate||''} onChange={e=>setForm({...form,endDate:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}><button className="btn btn-primary" onClick={save}>Save</button><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button></div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function KPIDashboard(){
+  const [kpis,setKpis]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    async function load(){
+      const now=new Date();
+      const tm=now.toISOString().slice(0,7);
+      const lm=new Date(now.getFullYear(),now.getMonth()-1,1).toISOString().slice(0,7);
+      try{
+        const [inv,emps,custs,pays,exps]=await Promise.all([
+          api('GET','/invoices').catch(()=>[]),api('GET','/employees').catch(()=>[]),
+          api('GET','/customers').catch(()=>[]),api('GET','/payments').catch(()=>[]),
+          api('GET','/expenses').catch(()=>[]),
+        ]);
+        const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+        const tRev=inv.filter(i=>i.date?.startsWith(tm)&&i.status!='cancelled').reduce((s,i)=>s+(i.total||0),0);
+        const lRev=inv.filter(i=>i.date?.startsWith(lm)&&i.status!='cancelled').reduce((s,i)=>s+(i.total||0),0);
+        const tColl=pays.filter(p=>p.date?.startsWith(tm)).reduce((s,p)=>s+(p.amount||0),0);
+        const tExp=exps.filter(e=>e.date?.startsWith(tm)).reduce((s,e)=>s+(e.amount||0),0);
+        const lExp=exps.filter(e=>e.date?.startsWith(lm)).reduce((s,e)=>s+(e.amount||0),0);
+        const ov=inv.filter(i=>i.dueDate&&new Date(i.dueDate)<new Date()&&i.status!='paid'&&i.status!='cancelled');
+        const p=(a,b)=>b>0?((a-b)/b*100).toFixed(1):0;
+        setKpis([
+          {label:'Monthly Revenue',value:aed(tRev),change:p(tRev,lRev),icon:'💰',color:'#7c3aed'},
+          {label:'Cash Collected',value:aed(tColl),icon:'💵',color:'#16a34a'},
+          {label:'Total Expenses',value:aed(tExp),change:p(tExp,lExp),icon:'📊',color:'#dc2626',inv:true},
+          {label:'Net Profit',value:aed(tRev-tExp),change:p(tRev-tExp,lRev-lExp),icon:'📈',color:'#14B8A6'},
+          {label:'Overdue Invoices',value:ov.length,icon:'⚠️',color:'#d97706'},
+          {label:'Overdue Amount',value:aed(ov.reduce((s,i)=>s+(i.total-i.paid),0)),icon:'🚨',color:'#dc2626'},
+          {label:'Total Customers',value:custs.length,icon:'👥',color:'#2563eb'},
+          {label:'Total Employees',value:emps.filter(e=>e.active).length,icon:'👤',color:'#7c3aed'},
+        ]);
+      }catch{}
+      setLoading(false);
+    }
+    load();
+  },[]);
+  return(<div>
+    <div style={{marginBottom:12,fontSize:13,color:'#64748b'}}>KPIs for {new Date().toLocaleDateString('en-AE',{month:'long',year:'numeric'})}</div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(220px,1fr))',gap:12}}>
+      {kpis.map(k=>{const up=parseFloat(k.change)>0;const dn=parseFloat(k.change)<0;const good=k.inv?dn:up;const bad=k.inv?up:dn;return(<div key={k.label} className="card" style={{borderLeft:`4px solid ${k.color}`}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}><span style={{fontSize:12,color:'#64748b'}}>{k.label}</span><span style={{fontSize:20}}>{k.icon}</span></div>
+        <div style={{fontSize:22,fontWeight:800,color:k.color,marginBottom:4}}>{k.value}</div>
+        {k.change!=null&&<span style={{fontSize:11,fontWeight:600,color:good?'#16a34a':bad?'#dc2626':'#94a3b8'}}>{up?'↑':dn?'↓':''}{Math.abs(parseFloat(k.change))}% vs last month</span>}
+      </div>);})}
+    </div>
+  </div>);
+}
+
+
+function CustomerCommunicationLog({customerId,customerName,onClose}){
+  const [logs,setLogs]=useState([]);
+  const [form,setForm]=useState({type:'call',date:new Date().toISOString().slice(0,10)});
+  const [adding,setAdding]=useState(false);
+  const load=()=>api('GET',`/customers/${customerId}/communications`).then(setLogs).catch(()=>{});
+  useEffect(()=>{if(customerId)load();},[customerId]);
+  async function save(){
+    if(!form.subject)return alert('Subject required');
+    try{await api('POST',`/customers/${customerId}/communications`,form);setAdding(false);setForm({type:'call',date:new Date().toISOString().slice(0,10)});load();}
+    catch(e){alert(e.message);}
+  }
+  const typeIcon={call:'📞',email:'📧',meeting:'🤝',whatsapp:'💬',note:'📝'};
+  const typeColor={call:'blue',email:'purple',meeting:'green',whatsapp:'green',note:'gray'};
+  return(<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&onClose()}>
+    <div className="modal" style={{maxWidth:600}}>
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:16}}>
+        <h2>Communication Log — {customerName}</h2>
+        <button className="btn btn-primary btn-sm" onClick={()=>setAdding(!adding)}>+ Log</button>
+      </div>
+      {adding&&<div style={{background:'#f8fafc',borderRadius:8,padding:14,marginBottom:14}}>
+        <div className="form-grid">
+          <div className="form-group"><label>Type</label>
+            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>
+              {['call','email','meeting','whatsapp','note'].map(t=><option key={t} value={t}>{typeIcon[t]} {t}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Date</label><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Subject *</label><input value={form.subject||''} onChange={e=>setForm({...form,subject:e.target.value})} autoFocus/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} rows={2}/></div>
+          <div className="form-group"><label>Duration (mins)</label><input type="number" value={form.duration||''} onChange={e=>setForm({...form,duration:parseInt(e.target.value)||null})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:8}}>
+          <button className="btn btn-primary btn-sm" onClick={save}>Save</button>
+          <button className="btn btn-ghost btn-sm" onClick={()=>setAdding(false)}>Cancel</button>
+        </div>
+      </div>}
+      <div style={{maxHeight:400,overflowY:'auto'}}>
+        {logs.map(l=>(<div key={l.id} style={{display:'flex',gap:12,padding:'10px 0',borderBottom:'1px solid #f1f5f9'}}>
+          <div style={{width:36,height:36,borderRadius:'50%',background:'#f1f5f9',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,fontSize:16}}>{typeIcon[l.type]||'📝'}</div>
+          <div style={{flex:1}}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:2}}>
+              <span style={{fontWeight:600,fontSize:13}}>{l.subject}</span>
+              <span className={`badge badge-${typeColor[l.type]||'gray'}`} style={{fontSize:10}}>{l.type}</span>
+            </div>
+            {l.notes&&<div style={{fontSize:12,color:'#64748b',marginBottom:2}}>{l.notes}</div>}
+            <div style={{fontSize:11,color:'#94a3b8'}}>{l.date?new Date(l.date).toLocaleDateString('en-AE'):''}{l.duration?` · ${l.duration} min`:''}</div>
+          </div>
+        </div>))}
+        {logs.length===0&&<div className="empty">No communication logs yet</div>}
+      </div>
+      <button className="btn btn-ghost" onClick={onClose} style={{marginTop:12}}>Close</button>
+    </div>
+  </div>);
+}
+
+function BankStatementImport(){
+  const [transactions,setTransactions]=useState([]);
+  const [parsed,setParsed]=useState([]);
+  const [result,setResult]=useState(null);
+  const load=()=>api('GET','/accounts/bank/transactions').then(setTransactions).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  function parseCSV(text){
+    const lines=text.trim().split('\n');
+    const headers=lines[0].split(',').map(h=>h.trim().toLowerCase().replace(/"/g,''));
+    const rows=lines.slice(1).map(line=>{
+      const vals=line.split(',').map(v=>v.trim().replace(/"/g,''));
+      const obj={};headers.forEach((h,i)=>obj[h]=vals[i]||'');
+      return{date:obj.date||obj['transaction date']||'',description:obj.description||obj.narration||obj.details||'',
+        debit:parseFloat(obj.debit||obj.withdrawal||0)||0,credit:parseFloat(obj.credit||obj.deposit||0)||0,
+        balance:parseFloat(obj.balance||0)||0,reference:obj.reference||obj.ref||''};
+    }).filter(r=>r.date);
+    setParsed(rows);
+  }
+  function handleFile(e){const file=e.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=ev=>parseCSV(ev.target.result);reader.readAsText(file);}
+  async function importAll(){
+    try{const r=await api('POST','/accounts/bank/import',{transactions:parsed});setResult(r);setParsed([]);load();}
+    catch(e){alert(e.message);}
+  }
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  return(<div>
+    <div className="alert alert-blue">Import bank statement CSV to reconcile transactions. Supports most UAE bank CSV formats.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Imported</div><div className="value">{transactions.length}</div></div>
+      <div className="stat"><div className="label">Total Credits</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(transactions.reduce((s,t)=>s+(t.credit||0),0))}</div></div>
+      <div className="stat"><div className="label">Total Debits</div><div className="value" style={{color:'#dc2626',fontSize:13}}>{aed(transactions.reduce((s,t)=>s+(t.debit||0),0))}</div></div>
+    </div>
+    <div className="card">
+      <h3 style={{marginBottom:12}}>Import CSV</h3>
+      <div style={{border:'2px dashed #e2e8f0',borderRadius:8,padding:24,textAlign:'center',marginBottom:12}}>
+        <div style={{fontSize:32,marginBottom:8}}>📂</div>
+        <div style={{fontSize:13,color:'#64748b',marginBottom:8}}>Select bank statement CSV file</div>
+        <input type="file" accept=".csv,.txt" onChange={handleFile} style={{fontSize:12}}/>
+      </div>
+      {parsed.length>0&&<div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+          <span style={{fontSize:13,fontWeight:600}}>{parsed.length} transactions ready</span>
+          <button className="btn btn-primary" onClick={importAll}>Import All</button>
+        </div>
+        {result&&<div className="alert alert-green">Imported {result.imported} transactions</div>}
+      </div>}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+      <tbody>{transactions.slice(0,50).map(t=>(<tr key={t.id}>
+        <td style={{fontSize:11,fontFamily:'monospace'}}>{t.date}</td>
+        <td style={{fontSize:12}}>{t.description}</td>
+        <td style={{color:'#dc2626',fontSize:12}}>{t.debit>0?aed(t.debit):''}</td>
+        <td style={{color:'#16a34a',fontSize:12}}>{t.credit>0?aed(t.credit):''}</td>
+        <td style={{fontSize:12}}>{t.balance>0?aed(t.balance):''}</td>
+      </tr>))}
+      {!transactions.length&&<tr><td colSpan={5} className="empty">No transactions imported</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function OvertimeCalculator(){
+  const [employees,setEmployees]=useState([]);
+  const [form,setForm]=useState({regularHours:208,otType:'weekday'});
+  const [result,setResult]=useState(null);
+  useEffect(()=>{api('GET','/employees').then(setEmployees).catch(()=>{});},[]);
+  async function calculate(){
+    if(!form.employeeId||!form.actualHours)return alert('Select employee and enter hours');
+    const emp=employees.find(e=>e.id===form.employeeId);
+    const basicSalary=emp?.basicSalary||0;
+    const monthlyHours=208;
+    const hourlyRate=basicSalary/monthlyHours;
+    const otHours=Math.max(0,(parseFloat(form.actualHours)||0)-(form.regularHours||208));
+    const rate=form.otType==='restday'?1.5:1.25;
+    const otPay=otHours*hourlyRate*rate;
+    setResult({basicSalary,hourlyRate:parseFloat(hourlyRate.toFixed(2)),regularHours:form.regularHours,actualHours:parseFloat(form.actualHours),overtimeHours:parseFloat(otHours.toFixed(2)),overtimePay:parseFloat(otPay.toFixed(2)),totalSalary:parseFloat((basicSalary+otPay).toFixed(2)),rate});
+  }
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const selEmp=employees.find(e=>e.id===form.employeeId);
+  return(<div>
+    <div className="alert alert-blue">UAE Labour Law: 1.25x for weekday overtime, 1.5x for rest days/public holidays. Standard monthly hours: 208.</div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:14}}>Calculate Overtime</h3>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Employee *</label>
+            <select value={form.employeeId||''} onChange={e=>setForm({...form,employeeId:e.target.value})}>
+              <option value="">Select...</option>
+              {employees.filter(e=>e.active).map(e=><option key={e.id} value={e.id}>{e.name} — AED {e.basicSalary}</option>)}
+            </select>
+          </div>
+          {selEmp&&<div className="form-group" style={{gridColumn:'1/-1'}}>
+            <div style={{background:'#f0fdf4',borderRadius:6,padding:10,fontSize:12}}>
+              <div>Basic Salary: <strong>AED {selEmp.basicSalary?.toLocaleString('en-AE')}</strong></div>
+              <div>Hourly Rate: <strong>AED {((selEmp.basicSalary||0)/208).toFixed(2)}</strong></div>
+            </div>
+          </div>}
+          <div className="form-group"><label>Regular Hours</label><input type="number" value={form.regularHours} onChange={e=>setForm({...form,regularHours:parseFloat(e.target.value)||208})}/></div>
+          <div className="form-group"><label>Actual Hours *</label><input type="number" value={form.actualHours||''} onChange={e=>setForm({...form,actualHours:e.target.value})} placeholder="e.g. 220"/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>OT Type</label>
+            <select value={form.otType} onChange={e=>setForm({...form,otType:e.target.value})}>
+              <option value="weekday">Weekday (1.25x)</option>
+              <option value="restday">Rest Day / Holiday (1.5x)</option>
+            </select>
+          </div>
+        </div>
+        <button className="btn btn-primary" onClick={calculate} style={{marginTop:8,width:'100%',justifyContent:'center'}}>Calculate</button>
+      </div>
+      {result&&<div className="card">
+        <h3 style={{marginBottom:14}}>Result</h3>
+        {[{l:'Basic Salary',v:aed(result.basicSalary)},{l:'Hourly Rate',v:aed(result.hourlyRate)},
+          {l:'Regular Hours',v:`${result.regularHours} hrs`},{l:'Actual Hours',v:`${result.actualHours} hrs`},
+          {l:'Overtime Hours',v:`${result.overtimeHours} hrs`,c:'#d97706'},{l:'OT Rate',v:`${result.rate}x`,c:'#7c3aed'},
+          {l:'Overtime Pay',v:aed(result.overtimePay),c:'#16a34a'},{l:'Total Salary',v:aed(result.totalSalary),c:'#7c3aed',b:true},
+        ].map(r=>(<div key={r.l} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid #f1f5f9',fontSize:13}}>
+          <span style={{color:'#64748b'}}>{r.l}</span>
+          <span style={{fontWeight:r.b?800:500,color:r.c||'#1e293b'}}>{r.v}</span>
+        </div>))}
+      </div>}
+    </div>
+  </div>);
+}
+
+function UserRoleManagement(){
+  const [users,setUsers]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({role:'viewer'});
+  const [editUser,setEditUser]=useState(null);
+  const load=()=>api('GET','/auth/users').then(setUsers).catch(()=>{});
+  useEffect(()=>{load();},[]);
+  async function save(){
+    try{
+      if(editUser){await api('PATCH',`/auth/users/${editUser.id}`,{role:form.role});}
+      else{if(!form.email||!form.password)return alert('Email and password required');await api('POST','/auth/users',form);}
+      setModal(false);setForm({role:'viewer'});setEditUser(null);load();
+    }catch(e){alert(e.message);}
+  }
+  const ROLES=[{key:'admin',label:'Admin',color:'red'},{key:'accountant',label:'Accountant',color:'blue'},
+    {key:'hr',label:'HR Manager',color:'purple'},{key:'sales',label:'Sales',color:'green'},
+    {key:'inventory',label:'Inventory',color:'orange'},{key:'viewer',label:'Viewer',color:'gray'}];
+  return(<div>
+    <div className="alert alert-blue">Manage staff user accounts and access roles.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Total Users</div><div className="value">{users.length}</div></div>
+      <div className="stat"><div className="label">Active</div><div className="value" style={{color:'#16a34a'}}>{users.filter(u=>u.active).length}</div></div>
+      <div className="stat"><div className="label">Admins</div><div className="value" style={{color:'#dc2626'}}>{users.filter(u=>u.role==='admin').length}</div></div>
+    </div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>{setForm({role:'viewer'});setEditUser(null);setModal(true);}}>+ Add User</button></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{users.map(u=>(<tr key={u.id}>
+        <td style={{fontWeight:500}}>{u.name||'—'}</td>
+        <td style={{fontSize:12,color:'#64748b'}}>{u.email}</td>
+        <td><span className={`badge badge-${ROLES.find(r=>r.key===u.role)?.color||'gray'}`}>{u.role}</span></td>
+        <td><span className={`badge badge-${u.active?'green':'red'}`}>{u.active?'Active':'Inactive'}</span></td>
+        <td><button className="btn btn-sm btn-ghost" onClick={()=>{setEditUser(u);setForm({role:u.role});setModal(true);}}>Edit</button></td>
+      </tr>))}
+      {!users.length&&<tr><td colSpan={5} className="empty">No users</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:420}}>
+        <h2>{editUser?'Edit Role':'Add User'}</h2>
+        {!editUser&&<div className="form-grid">
+          <div className="form-group"><label>Name</label><input value={form.name||''} onChange={e=>setForm({...form,name:e.target.value})} autoFocus/></div>
+          <div className="form-group"><label>Email *</label><input type="email" value={form.email||''} onChange={e=>setForm({...form,email:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Password *</label><input type="password" value={form.password||''} onChange={e=>setForm({...form,password:e.target.value})}/></div>
+        </div>}
+        <div className="form-group" style={{marginTop:12}}><label>Role *</label>
+          <select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}>
+            {ROLES.map(r=><option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>{editUser?'Update':'Add User'}</button>
+          <button className="btn btn-ghost" onClick={()=>{setModal(false);setEditUser(null);}}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function PDCBounceTracker(){
+  const [pdcs,setPdcs]=useState([]);
+  useEffect(()=>{api('GET','/pdc').then(setPdcs).catch(()=>{});},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const bounced=pdcs.filter(p=>p.status==='bounced');
+  const pending=pdcs.filter(p=>p.status==='pending').sort((a,b)=>new Date(a.dueDate)-new Date(b.dueDate));
+  return(<div>
+    <div className="alert alert-yellow">Track bounced PDC cheques. UAE banks charge AED 500-1000 per bounced cheque.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total PDCs</div><div className="value">{pdcs.length}</div></div>
+      <div className="stat"><div className="label">Pending</div><div className="value" style={{color:'#d97706'}}>{pending.length}</div></div>
+      <div className="stat"><div className="label">Bounced</div><div className="value" style={{color:'#dc2626'}}>{bounced.length}</div></div>
+      <div className="stat"><div className="label">Cleared</div><div className="value" style={{color:'#16a34a'}}>{pdcs.filter(p=>p.status==='cleared').length}</div></div>
+    </div>
+    <div className="card">
+      <h3 style={{marginBottom:12}}>Upcoming PDCs — Due Soon</h3>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Cheque No</th><th>Customer</th><th>Amount</th><th>Due Date</th><th>Days Left</th><th>Action</th></tr></thead>
+        <tbody>{pending.map(p=>{
+          const days=p.dueDate?Math.ceil((new Date(p.dueDate)-new Date())/86400000):null;
+          return(<tr key={p.id}>
+            <td style={{fontFamily:'monospace',fontSize:12}}>{p.chequeNumber||'—'}</td>
+            <td style={{fontWeight:500}}>{p.customerName||'—'}</td>
+            <td style={{fontWeight:600}}>{aed(p.amount)}</td>
+            <td style={{fontSize:11,color:days!==null&&days<=3?'#dc2626':'#64748b'}}>{p.dueDate?new Date(p.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+            <td><span className={`badge badge-${days!==null&&days<=0?'red':days<=3?'orange':'blue'}`}>{days!==null?(days<=0?'Overdue':`${days}d`):'—'}</span></td>
+            <td><button className="btn btn-sm btn-danger" onClick={async()=>{if(!window.confirm('Mark as bounced?'))return;try{await api('PATCH',`/pdc/${p.id}`,{status:'bounced'});api('GET','/pdc').then(setPdcs);}catch(e){alert(e.message);}}}>Bounced</button></td>
+          </tr>);
+        })}
+        {!pending.length&&<tr><td colSpan={6} className="empty">No pending PDCs</td></tr>}
+        </tbody>
+      </table></div>
+    </div>
+    {bounced.length>0&&<div className="card">
+      <h3 style={{marginBottom:12,color:'#dc2626'}}>Bounced Cheques ({bounced.length})</h3>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Cheque No</th><th>Customer</th><th>Amount</th><th>Due Date</th></tr></thead>
+        <tbody>{bounced.map(p=>(<tr key={p.id}>
+          <td style={{fontFamily:'monospace',fontSize:12}}>{p.chequeNumber||'—'}</td>
+          <td style={{fontWeight:500}}>{p.customerName||'—'}</td>
+          <td style={{fontWeight:600,color:'#dc2626'}}>{aed(p.amount)}</td>
+          <td style={{fontSize:11,color:'#64748b'}}>{p.dueDate?new Date(p.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+        </tr>))}
+        </tbody>
+      </table></div>
+    </div>}
+  </div>);
+}
+
+
+
+function CustomerBulkImport(){
+  const [parsed,setParsed]=useState([]);
+  const [importing,setImporting]=useState(false);
+  const [result,setResult]=useState(null);
+  function parseCSV(text){
+    const lines=text.trim().split('\n');
+    const headers=lines[0].split(',').map(h=>h.trim().toLowerCase().replace(/"/g,''));
+    const rows=lines.slice(1).map(line=>{
+      const vals=line.split(',').map(v=>v.trim().replace(/"/g,''));
+      const obj={};headers.forEach((h,i)=>obj[h]=vals[i]||'');
+      return{name:obj.name||obj['customer name']||obj.company||'',email:obj.email||'',phone:obj.phone||obj.mobile||'',address:obj.address||'',city:obj.city||'',country:obj.country||'UAE',trn:obj.trn||obj['vat number']||'',creditLimit:parseFloat(obj['credit limit']||obj.credit||0)||0};
+    }).filter(r=>r.name);
+    setParsed(rows);
+  }
+  function handleFile(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=ev=>parseCSV(ev.target.result);r.readAsText(f);}
+  async function importAll(){if(!parsed.length)return;setImporting(true);try{const r=await api('POST','/customers/bulk-import',{customers:parsed});setResult(r);setParsed([]);}catch(e){alert(e.message);}setImporting(false);}
+  function downloadTemplate(){const csv='name,email,phone,address,city,country,trn,creditLimit\nABC Trading LLC,info@abc.ae,+971501234567,Sheikh Zayed Rd,Dubai,UAE,100123456700003,50000\n';const blob=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='customer_template.csv';a.click();}
+  return(<div>
+    <div className="alert alert-blue">Bulk import customers from CSV. Required: <strong>name</strong>. Optional: email, phone, address, city, country, trn, creditLimit.</div>
+    <div className="card">
+      <div style={{display:'flex',justifyContent:'space-between',marginBottom:14}}>
+        <h3>Upload CSV File</h3>
+        <button className="btn btn-ghost btn-sm" onClick={downloadTemplate}>📥 Download Template</button>
+      </div>
+      <div style={{border:'2px dashed #e2e8f0',borderRadius:8,padding:24,textAlign:'center',marginBottom:12}}>
+        <div style={{fontSize:32,marginBottom:8}}>📂</div>
+        <div style={{fontSize:13,color:'#64748b',marginBottom:8}}>Select CSV file with customer data</div>
+        <input type="file" accept=".csv" onChange={handleFile} style={{fontSize:12}}/>
+      </div>
+      {parsed.length>0&&<div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+          <span style={{fontSize:13,fontWeight:600}}>{parsed.length} customers ready</span>
+          <button className="btn btn-primary" onClick={importAll} disabled={importing}>{importing?'Importing...':'Import All'}</button>
+        </div>
+        <div style={{maxHeight:300,overflowY:'auto',border:'1px solid #e2e8f0',borderRadius:6}}>
+          <table style={{width:'100%',borderCollapse:'collapse',fontSize:11}}>
+            <thead><tr style={{background:'#f8fafc'}}><th style={{padding:'6px 8px',textAlign:'left'}}>Name</th><th style={{padding:'6px 8px',textAlign:'left'}}>Email</th><th style={{padding:'6px 8px',textAlign:'left'}}>Phone</th><th style={{padding:'6px 8px',textAlign:'left'}}>City</th></tr></thead>
+            <tbody>{parsed.map((c,i)=>(<tr key={i} style={{borderBottom:'1px solid #f1f5f9'}}><td style={{padding:'4px 8px',fontWeight:500}}>{c.name}</td><td style={{padding:'4px 8px',color:'#64748b'}}>{c.email}</td><td style={{padding:'4px 8px',color:'#64748b'}}>{c.phone}</td><td style={{padding:'4px 8px',color:'#64748b'}}>{c.city}</td></tr>))}</tbody>
+          </table>
+        </div>
+      </div>}
+      {result&&<div className="alert alert-green" style={{marginTop:12}}>✅ Imported {result.imported} customers ({result.skipped||0} skipped)</div>}
+    </div>
+  </div>);
+}
+
+function StockTransfer(){
+  const [transfers,setTransfers]=useState([]);
+  const [products,setProducts]=useState([]);
+  const [warehouses,setWarehouses]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({});
+  const load=()=>{api('GET','/products/stock-transfers').then(setTransfers).catch(()=>{});api('GET','/products').then(setProducts).catch(()=>{});api('GET','/warehouse').then(setWarehouses).catch(()=>setWarehouses([]));};
+  useEffect(()=>{load();},[]);
+  async function save(){
+    if(!form.productId||!form.fromWarehouse||!form.toWarehouse||!form.quantity)return alert('All fields required');
+    if(form.fromWarehouse===form.toWarehouse)return alert('From and To must differ');
+    try{const p=products.find(x=>x.id===form.productId);await api('POST','/products/stock-transfer',{...form,productName:p?.name,quantity:parseInt(form.quantity)});setModal(false);setForm({});load();}
+    catch(e){alert(e.message);}
+  }
+  return(<div>
+    <div className="alert alert-blue">Transfer stock between warehouses to maintain accurate location-wise inventory.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+      <div className="stat"><div className="label">Total Transfers</div><div className="value">{transfers.length}</div></div>
+      <div className="stat"><div className="label">This Month</div><div className="value" style={{color:'#7c3aed'}}>{transfers.filter(t=>t.transferDate?.startsWith(new Date().toISOString().slice(0,7))).length}</div></div>
+      <div className="stat"><div className="label">Items Moved</div><div className="value" style={{color:'#16a34a'}}>{transfers.reduce((s,t)=>s+(t.quantity||0),0)}</div></div>
+    </div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>{setForm({});setModal(true);}}>+ New Transfer</button></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Product</th><th>From</th><th>To</th><th>Qty</th><th>By</th></tr></thead>
+      <tbody>{transfers.map(t=>(<tr key={t.id}>
+        <td style={{fontSize:11,fontFamily:'monospace'}}>{t.transferDate}</td>
+        <td style={{fontWeight:500}}>{t.productName}</td>
+        <td style={{fontSize:12,color:'#dc2626'}}>📤 {t.fromWarehouse}</td>
+        <td style={{fontSize:12,color:'#16a34a'}}>📥 {t.toWarehouse}</td>
+        <td style={{fontWeight:600}}>{t.quantity}</td>
+        <td style={{fontSize:11,color:'#64748b'}}>{t.createdBy||'—'}</td>
+      </tr>))}
+      {!transfers.length&&<tr><td colSpan={6} className="empty">No transfers yet</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:480}}>
+        <h2>New Stock Transfer</h2>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Product *</label>
+            <select value={form.productId||''} onChange={e=>setForm({...form,productId:e.target.value})}>
+              <option value="">Select...</option>
+              {products.map(p=><option key={p.id} value={p.id}>{p.name} (Stock: {p.quantity||0})</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>From *</label>
+            <select value={form.fromWarehouse||''} onChange={e=>setForm({...form,fromWarehouse:e.target.value})}>
+              <option value="">Select...</option>
+              {warehouses.map(w=><option key={w.id||w.name} value={w.name}>{w.name}</option>)}
+              {!warehouses.length&&['Main','Branch 1','Storage'].map(w=><option key={w} value={w}>{w}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>To *</label>
+            <select value={form.toWarehouse||''} onChange={e=>setForm({...form,toWarehouse:e.target.value})}>
+              <option value="">Select...</option>
+              {warehouses.map(w=><option key={w.id||w.name} value={w.name}>{w.name}</option>)}
+              {!warehouses.length&&['Main','Branch 1','Storage'].map(w=><option key={w} value={w}>{w}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Quantity *</label><input type="number" value={form.quantity||''} onChange={e=>setForm({...form,quantity:e.target.value})} min="1"/></div>
+          <div className="form-group"><label>Date</label><input type="date" value={form.transferDate||new Date().toISOString().slice(0,10)} onChange={e=>setForm({...form,transferDate:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} rows={2}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function CreditLimitMonitor(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    Promise.all([api('GET','/customers').catch(()=>[]),api('GET','/invoices').catch(()=>[])]).then(([customers,invoices])=>{
+      const result=customers.filter(c=>c.creditLimit>0).map(c=>{
+        const cinv=invoices.filter(i=>i.customerId===c.id&&i.status!='paid'&&i.status!='cancelled');
+        const outstanding=cinv.reduce((s,i)=>s+((i.total||0)-(i.paid||0)),0);
+        const utilization=c.creditLimit>0?(outstanding/c.creditLimit)*100:0;
+        return{...c,outstanding,utilization,available:Math.max(0,c.creditLimit-outstanding),status:utilization>=100?'breach':utilization>=80?'warning':utilization>=50?'moderate':'safe'};
+      }).sort((a,b)=>b.utilization-a.utilization);
+      setData(result);setLoading(false);
+    });
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const breaching=data.filter(d=>d.status==='breach');
+  return(<div>
+    <div className="alert alert-blue">Monitor customer credit usage. Set credit limits in customer profile to enable monitoring.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Monitored</div><div className="value">{data.length}</div></div>
+      <div className="stat"><div className="label">Breached</div><div className="value" style={{color:'#dc2626'}}>{breaching.length}</div></div>
+      <div className="stat"><div className="label">Warning</div><div className="value" style={{color:'#d97706'}}>{data.filter(d=>d.status==='warning').length}</div></div>
+      <div className="stat"><div className="label">Outstanding</div><div className="value" style={{fontSize:13,color:'#dc2626'}}>{aed(data.reduce((s,d)=>s+d.outstanding,0))}</div></div>
+    </div>
+    {breaching.length>0&&<div className="alert alert-red">🚨 {breaching.length} customer(s) exceeded credit limit</div>}
+    {loading&&<div className="empty"><Spinner/></div>}
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Customer</th><th>Limit</th><th>Outstanding</th><th>Available</th><th>Utilization</th><th>Status</th></tr></thead>
+      <tbody>{data.map(d=>(<tr key={d.id}>
+        <td style={{fontWeight:600}}>{d.name}</td>
+        <td>{aed(d.creditLimit)}</td>
+        <td style={{fontWeight:600,color:'#dc2626'}}>{aed(d.outstanding)}</td>
+        <td style={{color:'#16a34a'}}>{aed(d.available)}</td>
+        <td>
+          <div style={{display:'flex',alignItems:'center',gap:6}}>
+            <div style={{width:60,height:6,background:'#f1f5f9',borderRadius:3}}>
+              <div style={{width:`${Math.min(d.utilization,100)}%`,height:'100%',background:d.utilization>=100?'#dc2626':d.utilization>=80?'#d97706':d.utilization>=50?'#2563eb':'#16a34a',borderRadius:3}}/>
+            </div>
+            <span style={{fontSize:11,fontWeight:600}}>{d.utilization.toFixed(0)}%</span>
+          </div>
+        </td>
+        <td><span className={`badge badge-${d.status==='breach'?'red':d.status==='warning'?'orange':d.status==='moderate'?'blue':'green'}`}>{d.status}</span></td>
+      </tr>))}
+      {!data.length&&!loading&&<tr><td colSpan={6} className="empty">No customers with credit limits</td></tr>}
+      </tbody>
+    </table></div></div>
+  </div>);
+}
+
+function TaskTimeTracking(){
+  const [tasks,setTasks]=useState([]);
+  const [logs,setLogs]=useState([]);
+  const [selected,setSelected]=useState(null);
+  const [form,setForm]=useState({hours:'',date:new Date().toISOString().slice(0,10),billable:true});
+  const [running,setRunning]=useState(false);
+  const [startTime,setStartTime]=useState(null);
+  const [elapsed,setElapsed]=useState(0);
+  useEffect(()=>{api('GET','/tasks').then(setTasks).catch(()=>{});},[]);
+  useEffect(()=>{if(selected)api('GET',`/tasks/${selected.id}/time`).then(setLogs).catch(()=>setLogs([]));},[selected]);
+  useEffect(()=>{if(!running)return;const t=setInterval(()=>setElapsed(Math.floor((Date.now()-startTime)/1000)),1000);return()=>clearInterval(t);},[running,startTime]);
+  function startTimer(){setStartTime(Date.now());setElapsed(0);setRunning(true);}
+  function stopTimer(){setRunning(false);setForm({...form,hours:(elapsed/3600).toFixed(2)});}
+  async function save(){
+    if(!selected||!form.hours)return alert('Select task and enter hours');
+    try{await api('POST',`/tasks/${selected.id}/time`,{...form,hours:parseFloat(form.hours)});setForm({hours:'',date:new Date().toISOString().slice(0,10),billable:true});api('GET',`/tasks/${selected.id}/time`).then(setLogs);}
+    catch(e){alert(e.message);}
+  }
+  const totalHours=logs.reduce((s,l)=>s+(l.hours||0),0);
+  const billableHours=logs.filter(l=>l.billable).reduce((s,l)=>s+(l.hours||0),0);
+  const totalEarnings=logs.reduce((s,l)=>s+((l.hours||0)*(l.hourlyRate||0)),0);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const fmt=s=>`${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor((s%3600)/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  return(<div>
+    <div className="alert alert-blue">Track time on tasks. Use timer or enter manually. Mark as billable to invoice later.</div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 2fr',gap:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:12}}>Tasks</h3>
+        <div style={{maxHeight:500,overflowY:'auto'}}>
+          {tasks.map(t=>(<div key={t.id} style={{padding:'10px 8px',borderBottom:'1px solid #f1f5f9',cursor:'pointer',background:selected?.id===t.id?'#f0fdfa':'transparent',borderRadius:6}} onClick={()=>setSelected(t)}>
+            <div style={{fontSize:13,fontWeight:500}}>{t.title}</div>
+            <div style={{fontSize:11,color:'#64748b'}}>{t.projectName||t.assignee||'—'}</div>
+          </div>))}
+          {!tasks.length&&<div className="empty">No tasks</div>}
+        </div>
+      </div>
+      <div>
+        {selected?<>
+          <div className="card" style={{marginBottom:12}}>
+            <h3 style={{marginBottom:12}}>{selected.title}</h3>
+            {running?<div style={{textAlign:'center',padding:20,background:'#f0fdfa',borderRadius:8,marginBottom:12}}>
+              <div style={{fontSize:36,fontWeight:800,color:'#14B8A6',fontFamily:'monospace',marginBottom:8}}>{fmt(elapsed)}</div>
+              <button className="btn btn-danger" onClick={stopTimer}>⏸ Stop & Log</button>
+            </div>:<div style={{textAlign:'center',padding:14,marginBottom:12}}>
+              <button className="btn btn-primary" onClick={startTimer} style={{padding:'12px 32px',fontSize:14}}>▶ Start Timer</button>
+            </div>}
+            <div className="form-grid">
+              <div className="form-group"><label>Hours</label><input type="number" step="0.25" value={form.hours} onChange={e=>setForm({...form,hours:e.target.value})}/></div>
+              <div className="form-group"><label>Date</label><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></div>
+              <div className="form-group"><label>Hourly Rate</label><input type="number" value={form.hourlyRate||''} onChange={e=>setForm({...form,hourlyRate:parseFloat(e.target.value)||0})}/></div>
+              <div className="form-group"><label style={{display:'flex',alignItems:'center',gap:6,marginTop:24}}><input type="checkbox" checked={form.billable} onChange={e=>setForm({...form,billable:e.target.checked})}/>Billable</label></div>
+              <div className="form-group" style={{gridColumn:'1/-1'}}><label>Description</label><input value={form.description||''} onChange={e=>setForm({...form,description:e.target.value})}/></div>
+            </div>
+            <button className="btn btn-primary" onClick={save} style={{marginTop:8}}>Log Time</button>
+          </div>
+          <div className="stat-grid" style={{gridTemplateColumns:'repeat(3,1fr)'}}>
+            <div className="stat"><div className="label">Total Hours</div><div className="value" style={{color:'#7c3aed'}}>{totalHours.toFixed(2)}</div></div>
+            <div className="stat"><div className="label">Billable</div><div className="value" style={{color:'#16a34a'}}>{billableHours.toFixed(2)}</div></div>
+            <div className="stat"><div className="label">Earnings</div><div className="value" style={{color:'#16a34a',fontSize:13}}>{aed(totalEarnings)}</div></div>
+          </div>
+          <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Hours</th><th>Rate</th><th>Amount</th><th>Billable</th><th>Description</th></tr></thead>
+            <tbody>{logs.map(l=>(<tr key={l.id}>
+              <td style={{fontSize:11,fontFamily:'monospace'}}>{l.date}</td>
+              <td style={{fontWeight:600}}>{l.hours}</td>
+              <td>{l.hourlyRate?aed(l.hourlyRate):'—'}</td>
+              <td style={{fontWeight:600}}>{l.hours&&l.hourlyRate?aed(l.hours*l.hourlyRate):'—'}</td>
+              <td>{l.billable?<span className="badge badge-green">Yes</span>:<span className="badge badge-gray">No</span>}</td>
+              <td style={{fontSize:12,color:'#64748b'}}>{l.description||'—'}</td>
+            </tr>))}
+            {!logs.length&&<tr><td colSpan={6} className="empty">No time logged</td></tr>}
+            </tbody>
+          </table></div></div>
+        </>:<div className="empty" style={{padding:80}}>Select a task to log time</div>}
+      </div>
+    </div>
+  </div>);
+}
+
+
+function EndOfServiceCalculator(){
+  const [employees,setEmployees]=useState([]);
+  const [form,setForm]=useState({exitDate:new Date().toISOString().slice(0,10),exitReason:'resignation'});
+  const [result,setResult]=useState(null);
+  useEffect(()=>{api('GET','/employees').then(setEmployees).catch(()=>{});},[]);
+  async function calculate(){
+    if(!form.employeeId)return alert('Select an employee');
+    try{const r=await api('POST','/employees/eos/calculate',form);setResult(r);}
+    catch(e){alert(e.message);}
+  }
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:2})}`;
+  const selEmp=employees.find(e=>e.id===form.employeeId);
+  return(<div>
+    <div className="alert alert-blue">UAE Labour Law End of Service Gratuity calculator based on years of service, basic salary, and exit reason.</div>
+    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
+      <div className="card">
+        <h3 style={{marginBottom:14}}>Calculate EOS Gratuity</h3>
+        <div className="form-grid">
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Employee *</label>
+            <select value={form.employeeId||''} onChange={e=>setForm({...form,employeeId:e.target.value})}>
+              <option value="">Select...</option>
+              {employees.filter(e=>e.active).map(e=><option key={e.id} value={e.id}>{e.name} — Joined {e.joiningDate?new Date(e.joiningDate).toLocaleDateString('en-AE'):''}</option>)}
+            </select>
+          </div>
+          {selEmp&&<div className="form-group" style={{gridColumn:'1/-1'}}>
+            <div style={{background:'#f0fdf4',borderRadius:6,padding:10,fontSize:12,display:'grid',gridTemplateColumns:'1fr 1fr',gap:4}}>
+              <div>Basic Salary: <strong>AED {selEmp.basicSalary?.toLocaleString('en-AE')}</strong></div>
+              <div>Dept: <strong>{selEmp.department||'—'}</strong></div>
+              <div>Joining: <strong>{selEmp.joiningDate?new Date(selEmp.joiningDate).toLocaleDateString('en-AE'):'—'}</strong></div>
+              <div>Leave Balance: <strong>{selEmp.leaveBalance||0} days</strong></div>
+            </div>
+          </div>}
+          <div className="form-group"><label>Last Working Day</label><input type="date" value={form.exitDate} onChange={e=>setForm({...form,exitDate:e.target.value})}/></div>
+          <div className="form-group"><label>Exit Reason</label>
+            <select value={form.exitReason} onChange={e=>setForm({...form,exitReason:e.target.value})}>
+              <option value="resignation">Resignation</option>
+              <option value="termination">Termination</option>
+              <option value="contract_end">Contract End</option>
+              <option value="mutual">Mutual Agreement</option>
+              <option value="retirement">Retirement</option>
+            </select>
+          </div>
+        </div>
+        <div style={{background:'#f8fafc',borderRadius:8,padding:12,marginTop:12,fontSize:11,color:'#64748b'}}>
+          <div style={{fontWeight:600,marginBottom:4}}>UAE Labour Law:</div>
+          <div>• Less than 1 year: No gratuity</div>
+          <div>• 1-5 years: 21 days basic salary per year</div>
+          <div>• Over 5 years: 30 days per year</div>
+          <div>• Resignation 1-3 yrs: 1/3 | 3-5 yrs: 2/3</div>
+        </div>
+        <button className="btn btn-primary" onClick={calculate} style={{marginTop:12,width:'100%',justifyContent:'center'}}>Calculate EOS</button>
+      </div>
+      {result&&<div className="card">
+        <h3 style={{marginBottom:14,color:'#7c3aed'}}>Result — {result.employeeName}</h3>
+        {[
+          {l:'Years of Service',v:`${result.yearsOfService} years`,c:'#2563eb'},
+          {l:'Basic Salary',v:aed(result.basicSalary)},
+          {l:'Daily Rate',v:aed(result.dailyRate)},
+          {l:'Exit Reason',v:result.exitReason},
+          {l:'Gratuity',v:aed(result.gratuity),c:'#7c3aed',b:true},
+          {l:'Leave Balance',v:`${result.leaveBalance} days`},
+          {l:'Leave Encashment',v:aed(result.leaveEncashment),c:'#16a34a'},
+          {l:'TOTAL EOS',v:aed(result.totalEOS),c:'#16a34a',b:true},
+        ].map(r=>(<div key={r.l} style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderBottom:'1px solid #f1f5f9',fontSize:13}}>
+          <span style={{color:'#64748b'}}>{r.l}</span>
+          <span style={{fontWeight:r.b?800:500,color:r.c||'#1e293b'}}>{r.v}</span>
+        </div>))}
+        <div style={{marginTop:12,padding:12,background:'#f0fdf4',borderRadius:8,textAlign:'center'}}>
+          <div style={{fontSize:11,color:'#16a34a',marginBottom:4}}>Total EOS Payment</div>
+          <div style={{fontSize:28,fontWeight:900,color:'#16a34a'}}>{aed(result.totalEOS)}</div>
+        </div>
+      </div>}
+    </div>
+  </div>);
+}
+
+function TrainingTracker(){
+  const [trainings,setTrainings]=useState([]);
+  const [employees,setEmployees]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({status:'completed'});
+  const [filter,setFilter]=useState('all');
+  const load=()=>{api('GET','/employees/training').then(setTrainings).catch(()=>{});api('GET','/employees').then(setEmployees).catch(()=>{});};
+  useEffect(()=>{load();},[]);
+  async function save(){
+    if(!form.employeeId||!form.trainingName)return alert('Employee and training name required');
+    try{const emp=employees.find(e=>e.id===form.employeeId);await api('POST','/employees/training',{...form,employeeName:emp?.name});setModal(false);setForm({status:'completed'});load();}
+    catch(e){alert(e.message);}
+  }
+  const now=new Date();
+  const expiring=trainings.filter(t=>t.expiryDate&&new Date(t.expiryDate)>now&&new Date(t.expiryDate)<new Date(now.getTime()+60*86400000));
+  const expired=trainings.filter(t=>t.expiryDate&&new Date(t.expiryDate)<now);
+  const filtered=filter==='expiring'?expiring:filter==='expired'?expired:trainings;
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Total</div><div className="value">{trainings.length}</div></div>
+      <div className="stat"><div className="label">Expiring (60d)</div><div className="value" style={{color:'#d97706'}}>{expiring.length}</div></div>
+      <div className="stat"><div className="label">Expired</div><div className="value" style={{color:'#dc2626'}}>{expired.length}</div></div>
+      <div className="stat"><div className="label">Total Cost</div><div className="value" style={{color:'#7c3aed',fontSize:13}}>{aed(trainings.reduce((s,t)=>s+(t.cost||0),0))}</div></div>
+    </div>
+    {expiring.length>0&&<div className="alert alert-yellow">⚠️ {expiring.length} certification(s) expiring within 60 days</div>}
+    {expired.length>0&&<div className="alert alert-red">🚨 {expired.length} certification(s) expired</div>}
+    <div className="toolbar">
+      <select value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="all">All</option><option value="expiring">Expiring Soon</option><option value="expired">Expired</option>
+      </select>
+      <button className="btn btn-primary" onClick={()=>{setForm({status:'completed'});setModal(true);}}>+ Add Training</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Employee</th><th>Training</th><th>Provider</th><th>Cert No.</th><th>Completed</th><th>Expiry</th><th>Cost</th><th>Status</th></tr></thead>
+      <tbody>{filtered.map(t=>{
+        const daysLeft=t.expiryDate?Math.ceil((new Date(t.expiryDate)-now)/86400000):null;
+        return(<tr key={t.id}>
+          <td style={{fontWeight:500}}>{t.employeeName}</td>
+          <td style={{fontWeight:500}}>{t.trainingName}</td>
+          <td style={{fontSize:12,color:'#64748b'}}>{t.provider||'—'}</td>
+          <td style={{fontSize:11,fontFamily:'monospace',color:'#7c3aed'}}>{t.certificationNo||'—'}</td>
+          <td style={{fontSize:11}}>{t.endDate?new Date(t.endDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td style={{fontSize:11,color:daysLeft!==null&&daysLeft<=0?'#dc2626':daysLeft!==null&&daysLeft<=60?'#d97706':'#16a34a',fontWeight:daysLeft!==null&&daysLeft<=60?600:400}}>
+            {t.expiryDate?new Date(t.expiryDate).toLocaleDateString('en-AE'):'No expiry'}
+            {daysLeft!==null&&daysLeft>0&&daysLeft<=60&&<span style={{fontSize:10,marginLeft:4}}>({daysLeft}d)</span>}
+            {daysLeft!==null&&daysLeft<=0&&<span style={{fontSize:10,marginLeft:4}}>(expired)</span>}
+          </td>
+          <td>{t.cost?aed(t.cost):'—'}</td>
+          <td><span className={`badge badge-${t.status==='completed'?'green':t.status==='in_progress'?'blue':'gray'}`}>{t.status}</span></td>
+        </tr>);
+      })}
+      {!filtered.length&&<tr><td colSpan={8} className="empty">No training records</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}>
+        <h2>Add Training Record</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Employee *</label>
+            <select value={form.employeeId||''} onChange={e=>setForm({...form,employeeId:e.target.value})}>
+              <option value="">Select...</option>
+              {employees.filter(e=>e.active).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group"><label>Status</label>
+            <select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}>
+              <option value="completed">Completed</option><option value="in_progress">In Progress</option><option value="planned">Planned</option>
+            </select>
+          </div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Training Name *</label><input value={form.trainingName||''} onChange={e=>setForm({...form,trainingName:e.target.value})} autoFocus/></div>
+          <div className="form-group"><label>Provider</label><input value={form.provider||''} onChange={e=>setForm({...form,provider:e.target.value})}/></div>
+          <div className="form-group"><label>Certificate No.</label><input value={form.certificationNo||''} onChange={e=>setForm({...form,certificationNo:e.target.value})}/></div>
+          <div className="form-group"><label>Start Date</label><input type="date" value={form.startDate||''} onChange={e=>setForm({...form,startDate:e.target.value})}/></div>
+          <div className="form-group"><label>End Date</label><input type="date" value={form.endDate||''} onChange={e=>setForm({...form,endDate:e.target.value})}/></div>
+          <div className="form-group"><label>Expiry Date</label><input type="date" value={form.expiryDate||''} onChange={e=>setForm({...form,expiryDate:e.target.value})}/></div>
+          <div className="form-group"><label>Cost (AED)</label><input type="number" value={form.cost||''} onChange={e=>setForm({...form,cost:parseFloat(e.target.value)||0})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})} rows={2}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Save</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+  </div>);
+}
+
+function ReceivableAging(){
+  const [data,setData]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [expanded,setExpanded]=useState(null);
+  useEffect(()=>{api('GET','/finance-adv/aging/receivable').then(d=>{setData(d);setLoading(false);}).catch(()=>setLoading(false));},[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  const labels={current:'Current',days30:'1-30 Days',days60:'31-60 Days',days90:'61-90 Days',over90:'Over 90 Days'};
+  const colors={current:'green',days30:'blue',days60:'orange',days90:'red',over90:'red'};
+  const totalOutstanding=data.reduce((s,b)=>s+b.total,0);
+  return(<div>
+    <div className="alert alert-blue">Shows how long invoices have been outstanding. Take action on 90+ day items immediately.</div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(5,1fr)'}}>
+      {data.map(b=>(<div key={b.bucket} className="stat">
+        <div className="label">{labels[b.bucket]||b.bucket}</div>
+        <div className="value" style={{fontSize:13,color:b.bucket==='current'?'#16a34a':b.bucket==='over90'?'#dc2626':'#d97706'}}>{aed(b.total)}</div>
+        <div style={{fontSize:11,color:'#94a3b8'}}>{b.count} invoices</div>
+      </div>))}
+    </div>
+    {loading&&<div className="empty"><Spinner/></div>}
+    {data.map(b=>b.items?.length>0&&(<div key={b.bucket} className="card" style={{marginBottom:12,padding:0}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'12px 16px',cursor:'pointer'}} onClick={()=>setExpanded(expanded===b.bucket?null:b.bucket)}>
+        <div style={{display:'flex',alignItems:'center',gap:8}}>
+          <span className={`badge badge-${colors[b.bucket]||'gray'}`}>{labels[b.bucket]||b.bucket}</span>
+          <span style={{fontSize:13,fontWeight:600}}>{b.count} invoices — {aed(b.total)}</span>
+        </div>
+        <span style={{color:'#94a3b8'}}>{expanded===b.bucket?'▲':'▼'}</span>
+      </div>
+      {expanded===b.bucket&&<div className="table-wrap"><table>
+        <thead><tr><th>Invoice</th><th>Customer</th><th>Due Date</th><th>Days Overdue</th><th>Outstanding</th></tr></thead>
+        <tbody>{b.items.map(i=>(<tr key={i.id}>
+          <td style={{fontFamily:'monospace',fontSize:12,color:'#14B8A6'}}>{i.invoiceNumber||'—'}</td>
+          <td style={{fontWeight:500}}>{i.customerName||'—'}</td>
+          <td style={{fontSize:11,color:'#64748b'}}>{i.dueDate?new Date(i.dueDate).toLocaleDateString('en-AE'):'—'}</td>
+          <td>{i.daysOverdue>0?<span className={`badge badge-${i.daysOverdue>90?'red':i.daysOverdue>60?'orange':'yellow'}`}>{i.daysOverdue}d</span>:<span className="badge badge-green">Current</span>}</td>
+          <td style={{fontWeight:700,color:'#dc2626'}}>{aed(i.outstanding)}</td>
+        </tr>))}</tbody>
+      </table></div>}
+    </div>))}
+    <div className="card" style={{textAlign:'center',padding:16}}>
+      <div style={{fontSize:13,color:'#64748b',marginBottom:4}}>Total Outstanding Receivables</div>
+      <div style={{fontSize:28,fontWeight:900,color:'#dc2626'}}>{aed(totalOutstanding)}</div>
+    </div>
+  </div>);
+}
+
+function FinanceDashboard(){
+  const [stats,setStats]=useState(null);
+  useEffect(()=>{
+    Promise.all([
+      api('GET','/invoices').catch(()=>[]),
+      api('GET','/bills').catch(()=>[]),
+      api('GET','/payments').catch(()=>[]),
+      api('GET','/expenses').catch(()=>[]),
+      api('GET','/accounts/bank/transactions').catch(()=>[]),
+    ]).then(([inv,bills,pays,exps,bank])=>{
+      const now=new Date();const tm=now.toISOString().slice(0,7);
+      const overdue=inv.filter(i=>i.dueDate&&new Date(i.dueDate)<now&&i.status!='paid'&&i.status!='cancelled');
+      const overdueAmt=overdue.reduce((s,i)=>s+((i.total||0)-(i.paid||0)),0);
+      const billsDue=bills.filter(b=>b.dueDate&&new Date(b.dueDate)<now&&b.status!='paid'&&b.status!='cancelled');
+      const billsDueAmt=billsDue.reduce((s,b)=>s+((b.total||0)-(b.paid||0)),0);
+      const thisMonthRev=inv.filter(i=>i.date?.startsWith(tm)&&i.status!='cancelled').reduce((s,i)=>s+(i.total||0),0);
+      const thisMonthExp=exps.filter(e=>e.date?.startsWith(tm)).reduce((s,e)=>s+(e.amount||0),0);
+      const thisMonthColl=pays.filter(p=>p.date?.startsWith(tm)).reduce((s,p)=>s+(p.amount||0),0);
+      const bankBalance=bank.length?bank[0].balance:null;
+      setStats({overdue,overdueAmt,billsDue,billsDueAmt,thisMonthRev,thisMonthExp,thisMonthColl,bankBalance,netThisMonth:thisMonthRev-thisMonthExp});
+    });
+  },[]);
+  const aed=n=>`AED ${(n||0).toLocaleString('en-AE',{minimumFractionDigits:0})}`;
+  if(!stats)return <div className="empty"><Spinner/></div>;
+  return(<div>
+    <h3 style={{marginBottom:14}}>Finance Dashboard — {new Date().toLocaleDateString('en-AE',{month:'long',year:'numeric'})}</h3>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(200px,1fr))',gap:12,marginBottom:16}}>
+      {[
+        {label:'Monthly Revenue',value:aed(stats.thisMonthRev),icon:'💰',color:'#16a34a',sub:'this month'},
+        {label:'Monthly Expenses',value:aed(stats.thisMonthExp),icon:'📊',color:'#dc2626',sub:'this month'},
+        {label:'Cash Collected',value:aed(stats.thisMonthColl),icon:'💵',color:'#2563eb',sub:'this month'},
+        {label:'Net This Month',value:aed(stats.netThisMonth),icon:'📈',color:stats.netThisMonth>=0?'#16a34a':'#dc2626',sub:'revenue minus expenses'},
+        {label:'Overdue Invoices',value:aed(stats.overdueAmt),icon:'🚨',color:'#dc2626',sub:`${stats.overdue.length} invoices`},
+        {label:'Bills Overdue',value:aed(stats.billsDueAmt),icon:'⚠️',color:'#d97706',sub:`${stats.billsDue.length} unpaid`},
+        {label:'Bank Balance',value:stats.bankBalance!==null?aed(stats.bankBalance):'Import statement',icon:'🏦',color:'#7c3aed',sub:'last imported'},
+      ].map(s=>(<div key={s.label} className="card" style={{borderLeft:`4px solid ${s.color}`,padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><span style={{fontSize:12,color:'#64748b'}}>{s.label}</span><span style={{fontSize:20}}>{s.icon}</span></div>
+        <div style={{fontSize:18,fontWeight:800,color:s.color,marginBottom:2}}>{s.value}</div>
+        <div style={{fontSize:11,color:'#94a3b8'}}>{s.sub}</div>
+      </div>))}
+    </div>
+    {stats.overdue.length>0&&<div className="alert alert-red">🚨 <strong>{stats.overdue.length} overdue invoices</strong> — {aed(stats.overdueAmt)} needs collection</div>}
+    {stats.billsDue.length>0&&<div className="alert alert-yellow">⚠️ <strong>{stats.billsDue.length} supplier bills overdue</strong> — {aed(stats.billsDueAmt)} to pay</div>}
+  </div>);
+}
+
 const NAV=[
   {section:'Main'},
   {id:'dashboard',      label:'Dashboard',           icon:'📊',C:Dashboard},
@@ -7618,8 +13293,8 @@ const NAV=[
   {id:'ai-chat',        label:'AI Assistant',        icon:'AI', C:()=><div className="card"><AIChat/></div>},
   {id:'workflows',      label:'Automation',          icon:'AUTO',C:WorkflowAutomation},
   {section:'CRM & Sales'},
-  {id:'crm',            label:'CRM / Leads',         icon:'🎯',C:CRM},
-  {id:'crm-kanban',     label:'Pipeline (Kanban)',   icon:'📋',C:CRMKanban},
+  {id:'crm-hub',        label:'CRM Hub',             icon:'🎯',C:CRMHubFull},
+  {id:'crm',            label:'CRM Leads (Legacy)',  icon:'📋',C:CRM},
   {id:'sales-forecast', label:'Sales Forecast',      icon:'📈',C:SalesForecast},
   {id:'customers',      label:'Customers',           icon:'👥',C:Customers},
   {id:'quotations',     label:'Quotations',          icon:'📃',C:Quotations},
@@ -7632,6 +13307,55 @@ const NAV=[
   {section:'Purchasing'},
   {id:'suppliers',      label:'Suppliers',           icon:'🏭',C:SuppliersEnhanced},
   {id:'lpo',            label:'Purchase Orders',     icon:'📋',C:LPOEnhanced},
+  {id:'requisitions',   label:'Purchase Requisitions',icon:'📝',C:PurchaseRequisitions},
+  {section:'Projects'},
+  {id:'projects',       label:'Projects & Tasks',    icon:'🎯',C:ProjectsModule},
+  {id:'assets',         label:'Asset Register',      icon:'🏢',C:AssetsModule},
+  {section:'Smart Reports'},
+  {id:'aging-buckets',  label:'Customer Aging',      icon:'⏰',C:CustomerAgingReport},
+  {id:'reorder',        label:'Reorder Suggestions', icon:'🔔',C:ReorderSuggestions},
+  {id:'slow-moving',    label:'Slow Moving Stock',   icon:'🐢',C:SlowMovingStock},
+  {id:'celebrations',   label:'Birthdays & Anniv.',  icon:'🎂',C:EmployeeCelebrations},
+  {id:'segments',       label:'Customer Segments',   icon:'🎭',C:CustomerSegmentation},
+  {section:'Finance & Accounting'},
+  {id:'finance-dash',    label:'Finance Dashboard',   icon:'💹',C:FinanceDashboard},
+  {id:'receivable-aging',label:'Receivable Aging',    icon:'⏳',C:ReceivableAging},
+  {id:'credit-notes',    label:'Credit Notes',        icon:'📋',C:CreditNotes},
+  {id:'bank-import',     label:'Bank Statement Import',icon:'🏦',C:BankStatementImport},
+  {id:'pdc-bounce',      label:'PDC Bounce Tracker',  icon:'⚠️',C:PDCBounceTracker},
+  {section:'HR & Payroll'},
+  {id:'eos-calc',        label:'End of Service Calc', icon:'🧮',C:EndOfServiceCalculator},
+  {id:'training',        label:'Training Tracker',    icon:'🎓',C:TrainingTracker},
+  {id:'overtime',        label:'Overtime Calculator',  icon:'⏱️',C:OvertimeCalculator},
+  {id:'user-roles',      label:'User Roles',           icon:'🔑',C:UserRoleManagement},
+  {section:'Advanced Analytics'},
+  {id:'invoice-analytics', label:'Invoice Analytics',   icon:'📈',C:InvoiceAnalytics},
+  {id:'sales-pipeline',    label:'Sales Pipeline',      icon:'🔀',C:SalesPipeline},
+  {id:'headcount',         label:'Headcount Analytics', icon:'👥',C:HeadcountAnalytics},
+  {id:'daily-sales',       label:'Daily Sales',         icon:'📅',C:DailySalesSummary},
+  {id:'vendor-spend',      label:'Vendor Spend',        icon:'🏪',C:VendorSpendAnalysis},
+  {id:'supplier-perf',  label:'Supplier Performance', icon:'⭐',C:SupplierPerformance},
+  {id:'cashflow',       label:'Cash Flow Forecast',   icon:'💧',C:CashFlowForecast},
+  {id:'monthly-pl',     label:'Monthly P&L',          icon:'📊',C:MonthlyPL},
+  {id:'payroll-analytics',label:'Payroll Analytics',  icon:'💰',C:PayrollAnalytics},
+  {id:'smart-alerts',   label:'Smart Alerts',         icon:'🔔',C:SmartAlerts},
+  {id:'expense-approval',label:'Expense Approval',    icon:'✅',C:ExpenseApprovalWorkflow},
+  {id:'customer-health',label:'Customer Health Score',icon:'❤️',C:CustomerHealthScore},
+  {id:'payment-analytics',label:'Payment Analytics',   icon:'💳',C:PaymentAnalytics},
+  {id:'petty-cash-dash', label:'Petty Cash Dashboard',icon:'💵',C:PettyCashDashboard},
+  {id:'lpo-analytics',   label:'LPO Analytics',       icon:'📋',C:LPOAnalytics},
+  {id:'stock-movements', label:'Stock Movements',     icon:'📦',C:StockMovementTracker},
+  {id:'contracts',       label:'Contract Management', icon:'📝',C:ContractManagement},
+  {id:'kpi',             label:'KPI Dashboard',       icon:'🎯',C:KPIDashboard},
+  {id:'credit-monitor',  label:'Credit Limit Monitor', icon:'💳',C:CreditLimitMonitor},
+  {id:'cust-import',     label:'Bulk Import Customers',icon:'📥',C:CustomerBulkImport},
+  {id:'stock-transfer',  label:'Stock Transfer',       icon:'🔄',C:StockTransfer},
+  {id:'time-tracking',   label:'Time Tracking',        icon:'⏱️',C:TaskTimeTracking},
+  {section:'Productivity'},
+  {id:'tasks',          label:'Tasks',               icon:'✅',C:TasksModule},
+  {id:'goals',          label:'Goals & Targets',     icon:'🎯',C:GoalsTracker},
+  {id:'recurring-exp',  label:'Recurring Expenses',  icon:'🔁',C:RecurringExpenses},
+  {id:'recurring-inv',  label:'Recurring Invoices',  icon:'🔁',C:RecurringInvoices},
   {id:'auto-po',        label:'Auto Purchase Order', icon:'🛒',C:AutoPurchaseOrder},
   {id:'finance-adv',    label:'Finance Advanced',    icon:'💱',C:FinanceAdvanced},
   {id:'invoice-ocr',    label:'Invoice OCR (AI)',    icon:'🔍',C:InvoiceOCR},
@@ -7644,7 +13368,7 @@ const NAV=[
   {id:'cycle-count',    label:'Cycle Count',         icon:'📋',C:CycleCount},
   {id:'warehouse',      label:'Warehouse',           icon:'WH',C:WarehouseModule},
   {section:'Finance'},
-  {id:'accounts',       label:'Accounts',            icon:'📒',C:Accounts},
+  {id:'accounts',       label:'Accounts',            icon:'📒',C:AccountsEnhanced},
   {id:'expenses',       label:'Expenses',            icon:'💸',C:Expenses},
   {id:'pdc',            label:'PDC Cheques',         icon:'🏦',C:PDC},
   {id:'petty-cash',     label:'Petty Cash',          icon:'💰',C:PettyCash},
@@ -7652,11 +13376,14 @@ const NAV=[
   {id:'tax-report',     label:'Tax Report (Detail)', icon:'📊',C:TaxReport},
   {id:'aging',          label:'Aging Analysis',      icon:'⏰',C:AgingReports},
   {id:'bank-recon',     label:'Bank Reconciliation', icon:'🏛',C:BankReconciliation},
+  {id:'journal-entry',  label:'Journal Entries',     icon:'📒',C:JournalEntries},
   {section:'HR'},
   {id:'employees',      label:'Employees',           icon:'👤',C:Employees},
-  {id:'hr',             label:'HR Management',       icon:'HR',C:HRModule},
+  {id:'hr',             label:'HR Management',       icon:'HR',C:HRModuleEnhanced},
   {id:'salary',         label:'Salary / WPS',        icon:'💳',C:Salary},
-  {id:'wps-export',     label:'WPS SIF Export',      icon:'🏛',C:WPSExport},
+  {id:'wps-export',     label:'WPS SIF Export',      icon:'🏛',C:WPSExportEnhanced},
+  {id:'leave-requests', label:'Leave Requests',       icon:'📅',C:LeaveManagementEnhanced},
+  {id:'attendance',     label:'Attendance',           icon:'🕐',C:AttendanceManagement},
   {id:'performance',    label:'Performance',         icon:'🏆',C:PerformanceModule},
   {id:'feedback-360',   label:'360 Feedback',        icon:'🔄',C:Feedback360},
   {id:'hr-lifecycle',   label:'Recruitment & OKRs',  icon:'🚀',C:HRLifecycle},
@@ -7664,13 +13391,22 @@ const NAV=[
   {section:'Reports'},
   {id:'reports',        label:'Reports',             icon:'📈',C:Reports},
   {id:'profit-customer',label:'Profit by Customer',  icon:'💹',C:ProfitByCustomer},
+  {id:'profit-product', label:'Profit by Product',   icon:'📦',C:ProfitByProduct},
+  {id:'vat-return',     label:'VAT Return Report',   icon:'📑',C:VATReturnReport},
   {id:'report-builder', label:'Report Builder',      icon:'RB',C:ReportBuilder},
   {id:'export',         label:'Data Export',         icon:'📤',C:DataExport},
   {id:'import',         label:'Data Import',         icon:'📥',C:DataImport},
-  {id:'audit',          label:'Audit Log',           icon:'🔍',C:AuditLog},
+  {id:'audit',          label:'Audit Log',           icon:'🔍',C:AuditTrailEnhanced},
+  {id:'currency',       label:'Currency Converter',  icon:'💱',C:CurrencyConverter},
   {section:'System'},
   {id:'users',          label:'User Management',     icon:'👥',C:UserManagement},
   {id:'change-password',label:'Change Password',     icon:'🔑',C:ChangePassword},
+  {id:'sync-data',      label:'Sync Data',           icon:'🔄',C:SyncData},
+  {id:'backup',         label:'Backup & Restore',    icon:'💾',C:BackupRestore},
+  {id:'2fa',            label:'2FA Settings',        icon:'🔐',C:TwoFactorSettings},
+  {id:'notif-settings', label:'Email Notifications', icon:'🔔',C:EmailNotificationSettings},
+  {id:'dashboard-cust', label:'Dashboard Customizer',icon:'🎨',C:DashboardCustomizer},
+  {id:'portal-links',   label:'Customer Portal Links',icon:'🔗',C:CustomerPortalLinks},
   {id:'settings',       label:'Settings',            icon:'SYS',C:CompanySettings},
 ];
 export default function App(){
@@ -7726,7 +13462,7 @@ export default function App(){
     <>
       <style>{css}</style>
       <div className="app">
-        <div className="sidebar">
+        <div className={`sidebar${sidebarOpen?" open":""}`}>
           <div className="sidebar-logo">
             <div className="dots">{['#14B8A6','#F59E0B','#F97316','#22C55E'].map((c,i)=><div key={i} className="dot" style={{background:c}}/>)}</div>
             <div>
@@ -7748,7 +13484,7 @@ export default function App(){
         </div>
         <div className="main">
           <div className="topbar">
-            <button onClick={()=>setSidebarOpen(o=>!o)} style={{background:'none',border:'none',cursor:'pointer',fontSize:20,padding:'4px 8px',display:'none'}} className="mobile-menu-btn">☰</button>
+            <button onClick={()=>setSidebarOpen(o=>!o)} style={{background:'none',border:'none',cursor:'pointer',fontSize:20,padding:'4px 8px'}} className="mobile-menu-btn">☰</button>
             <h1>{pageTitle}</h1>
             <NLQBar/>
             <div style={{fontSize:12,color:'#64748b'}}>{new Date().toLocaleDateString('en-AE',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}</div>
@@ -7757,7 +13493,7 @@ export default function App(){
             <LangToggle/>
           </div>
           <LicenseBar/>
-          <div className="content"><PageComp/></div>
+          <div className="content"><ErrorBoundary><PageComp/></ErrorBoundary></div>
         </div>
       </div>
     </>

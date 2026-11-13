@@ -3,12 +3,28 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getMasterDB, getCompanyDB } = require('../services/multidb');
 const { v4: uuid } = require('uuid');
-const SECRET = process.env.JWT_SECRET || 'ddotsmedia-erp-secret-2026';
+const SECRET = process.env.JWT_SECRET;
 
 router.post('/login', async (req, res) => {
   try {
-    const { email, password, companySlug } = req.body;
-    if (!companySlug) return res.status(400).json({ error: 'Company slug required' });
+    const { email, password, companySlug: slugFromBody } = req.body;
+    let companySlug = slugFromBody;
+    if (!companySlug) {
+      // Auto-detect company by scanning all companies for matching email
+      try {
+        const masterDB = require('../services/multidb').getMasterDB();
+        const allCompanies = await masterDB.$queryRawUnsafe(`SELECT slug FROM Company WHERE active=1`);
+        const { getCompanyDB } = require('../services/multidb');
+        for (const co of allCompanies) {
+          try {
+            const db = getCompanyDB(co.slug);
+            const u = await db.$queryRawUnsafe(`SELECT id FROM User WHERE email=? AND active=1 LIMIT 1`, email);
+            if (u.length > 0) { companySlug = co.slug; break; }
+          } catch (e) {}
+        }
+      } catch (e) {}
+      if (!companySlug) return res.status(401).json({ error: 'Invalid email or password' });
+    }
     const masterDB = getMasterDB();
     const companies = await masterDB.$queryRawUnsafe(`SELECT * FROM Company WHERE slug=? AND active=1 LIMIT 1`, companySlug);
     if (!companies.length) return res.status(401).json({ error: 'Company not found or inactive' });
