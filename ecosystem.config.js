@@ -3,7 +3,7 @@ module.exports = {
     {
       name: 'ddots-erp',
       script: 'src/index.js',
-      cwd: '/var/www/erp',
+      cwd: '/opt/ddotsmedia-erp',
       instances: 1,
       autorestart: true,
       watch: false,
@@ -19,7 +19,7 @@ module.exports = {
     {
       name: 'ddots-admin',
       script: 'admin-portal/server.js',
-      cwd: '/var/www/erp',
+      cwd: '/opt/ddotsmedia-erp',
       instances: 1,
       autorestart: true,
       watch: false,
