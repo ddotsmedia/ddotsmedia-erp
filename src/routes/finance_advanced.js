@@ -117,7 +117,18 @@ router.patch('/requisitions/:id', auth, async (req, res) => {
 });
 
 // Convert PR to LPO
-router.post('/requisitions/:id/convert', auth, async (req, res) => {
+router.patch('/requisitions/:id/approve', auth, async (req, res) => {
+  await req.db.$executeRawUnsafe(`UPDATE PurchaseRequisition SET status='approved',approvedBy=? WHERE id=?`,
+    req.user.name, req.params.id);
+  res.json({ ok: true });
+});
+
+router.patch('/requisitions/:id/reject', auth, async (req, res) => {
+  await req.db.$executeRawUnsafe(`UPDATE PurchaseRequisition SET status='rejected' WHERE id=?`, req.params.id);
+  res.json({ ok: true });
+});
+
+router.post(['/requisitions/:id/convert', '/requisitions/:id/convert-lpo'], auth, async (req, res) => {
   try {
     const db = req.db;
     const [pr] = await db.$queryRawUnsafe(`SELECT * FROM PurchaseRequisition WHERE id=?`, req.params.id);
