@@ -19,6 +19,13 @@ class ErrorBoundary extends React.Component {
 
 const API = window.location.port === '3000' ? 'http://localhost:5050' : '';
 
+async function openPdf(kind, id) {
+  const token = localStorage.getItem('erp_token');
+  const res = await fetch(`${API}/api/pdf/${kind}/${id}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) { alert('Could not create PDF'); return; }
+  window.open(URL.createObjectURL(await res.blob()), '_blank');
+}
+
 async function api(method, path, body) {
   const token = localStorage.getItem('erp_token');
   const res = await fetch(`${API}/api${path}`, {
@@ -1092,6 +1099,7 @@ function Invoices(){
             <td><StatusBadge status={r.status}/></td>
             <td style={{display:'flex',gap:4}}>
               {r.status!=='paid'&&r.status!=='cancelled'&&<button className="btn btn-sm btn-ghost" onClick={async()=>{const detail=await api('GET',`/invoices/${r.id}`).catch(()=>r);setPayModal({...r,payments:detail.payments||[]});setPayForm({amount:(r.total-r.paid).toFixed(2),method:'bank transfer',reference:'',date:new Date().toISOString().slice(0,10)});}}>Pay</button>}
+              <button className="btn btn-sm btn-ghost" onClick={()=>openPdf('invoice',r.id)}>PDF</button>
               <button className="btn btn-sm btn-ai" onClick={()=>runAI({invoiceId:r.id})} disabled={aiL}>✦</button>
             </td>
           </tr>
@@ -2677,6 +2685,7 @@ function Quotations() {
             <td style={{fontWeight:600}}>{aed(r.total)}</td>
             <td><span className={`badge badge-${statusColor[r.status]||'gray'}`}>{r.status}</span></td>
             <td style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+              <button className="btn btn-sm btn-ghost" onClick={()=>openPdf('quotation',r.id)}>PDF</button>
               {r.status==='draft'&&<button className="btn btn-sm btn-ghost" onClick={()=>updateStatus(r.id,'sent')}>Send</button>}
               {r.status==='sent'&&<>
                 <button className="btn btn-sm btn-primary" onClick={()=>convert(r.id)}>→ Invoice</button>
@@ -13345,7 +13354,7 @@ const NAV=[
   {id:'petty-cash-dash', label:'Petty Cash Dashboard',icon:'💵',C:PettyCashDashboard},
   {id:'lpo-analytics',   label:'LPO Analytics',       icon:'📋',C:LPOAnalytics},
   {id:'stock-movements', label:'Stock Movements',     icon:'📦',C:StockMovementTracker},
-  {id:'contracts',       label:'Contract Management', icon:'📝',C:ContractManagement},
+  {id:'contract-mgmt',   label:'Contract Management', icon:'📝',C:ContractManagement},
   {id:'kpi',             label:'KPI Dashboard',       icon:'🎯',C:KPIDashboard},
   {id:'credit-monitor',  label:'Credit Limit Monitor', icon:'💳',C:CreditLimitMonitor},
   {id:'cust-import',     label:'Bulk Import Customers',icon:'📥',C:CustomerBulkImport},
