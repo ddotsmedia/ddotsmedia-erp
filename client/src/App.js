@@ -13489,6 +13489,7 @@ export default function App(){
             <div className="name">{user.name}</div>
             <div className="role">{user.role}</div>
             <button className="btn btn-ghost btn-sm" style={{width:'100%',justifyContent:'center',background:'rgba(255,255,255,.08)',color:'#fff',border:'1px solid rgba(255,255,255,.15)'}} onClick={logout}>Sign Out</button>
+            <a href="https://ddotsmedia.com" target="_blank" rel="noopener noreferrer" style={{display:'block',marginTop:12}}><img src="/built-by.png" alt="Built & managed by Ddotsmedia Technologies LLC" style={{width:'100%',display:'block',borderRadius:12}}/></a>
           </div>
         </div>
         <div className="main">
