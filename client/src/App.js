@@ -13489,6 +13489,14 @@ export default function App(){
             <div className="name">{user.name}</div>
             <div className="role">{user.role}</div>
             <button className="btn btn-ghost btn-sm" style={{width:'100%',justifyContent:'center',background:'rgba(255,255,255,.08)',color:'#fff',border:'1px solid rgba(255,255,255,.15)'}} onClick={logout}>Sign Out</button>
+            <a href="https://ddotsmedia.com" target="_blank" rel="noopener noreferrer" style={{display:'flex',alignItems:'center',gap:10,marginTop:12,padding:'8px 10px',borderRadius:12,border:'1px solid rgba(168,85,247,.45)',background:'linear-gradient(135deg,rgba(59,130,246,.15),rgba(168,85,247,.15))',textDecoration:'none',color:'#fff'}}>
+              <span style={{width:30,height:30,borderRadius:8,background:'linear-gradient(135deg,#3b82f6,#a855f7)',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:14,flexShrink:0}}>D</span>
+              <span style={{display:'flex',flexDirection:'column',lineHeight:1.2,minWidth:0}}>
+                <span style={{fontSize:9,letterSpacing:1.2,color:'#94a3b8',textTransform:'uppercase'}}>Built &amp; managed by</span>
+                <span style={{fontSize:12,fontWeight:600,color:'#e2e8f0',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>Ddotsmedia Technologies LLC</span>
+              </span>
+              <span style={{marginLeft:'auto',color:'#94a3b8',fontSize:12}}>↗</span>
+            </a>
           </div>
         </div>
         <div className="main">
