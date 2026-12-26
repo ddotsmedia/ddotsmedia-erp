@@ -23,9 +23,10 @@ async function ensureTables(db) {
   await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS JobMilestone (
     id TEXT PRIMARY KEY, jobId TEXT, status TEXT, note TEXT,
     at TEXT DEFAULT (datetime('now')))`);
+  await db.$executeRawUnsafe(`ALTER TABLE LogisticsJob ADD COLUMN deliveryCustomerId TEXT`).catch(() => {}); // already exists after first run
 }
 
-const JOB_FIELDS = ['customerId', 'deliveryCustomer', 'mode', 'origin', 'destination', 'consignee',
+const JOB_FIELDS = ['customerId', 'deliveryCustomerId', 'deliveryCustomer', 'mode', 'origin', 'destination', 'consignee',
   'pieces', 'weightKg', 'cbm', 'eta', 'podRef', 'notes'];
 const NUMERIC = ['pieces', 'weightKg', 'cbm'];
 
@@ -92,15 +93,15 @@ router.post('/jobs', auth, async (req, res) => {
   try {
     await ensureTables(req.db);
     const d = pick(req.body, JOB_FIELDS);
-    if (!d.customerId && !d.deliveryCustomer) return res.status(400).json({ error: 'Customer or delivery customer is required' });
+    if (!d.customerId && !d.deliveryCustomer && !d.deliveryCustomerId) return res.status(400).json({ error: 'Customer or delivery customer is required' });
     const mode = d.mode || 'road';
     if (!MODES.includes(mode)) return res.status(400).json({ error: 'Invalid mode' });
     for (const f of NUMERIC) if (d[f] !== undefined && amountOf(d[f]) === null) return res.status(400).json({ error: `Invalid ${f}` });
     const id = uuid();
     const code = await nextCode(req.db);
     await req.db.$executeRawUnsafe(
-      `INSERT INTO LogisticsJob (id,code,customerId,deliveryCustomer,mode,origin,destination,consignee,pieces,weightKg,cbm,eta,podRef,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      id, code, d.customerId || null, d.deliveryCustomer || null, mode, d.origin || null, d.destination || null,
+      `INSERT INTO LogisticsJob (id,code,customerId,deliveryCustomerId,deliveryCustomer,mode,origin,destination,consignee,pieces,weightKg,cbm,eta,podRef,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, code, d.customerId || null, d.deliveryCustomerId || null, d.deliveryCustomer || null, mode, d.origin || null, d.destination || null,
       d.consignee || null, Number(d.pieces) || 0, Number(d.weightKg) || 0, Number(d.cbm) || 0,
       d.eta || null, d.podRef || null, d.notes || null);
     await addMilestone(req.db, id, 'booked', 'Job created');
@@ -199,3 +200,7 @@ router.get('/summary', auth, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.ensureTables = ensureTables;
+module.exports.nextCode = nextCode;
+module.exports.addMilestone = addMilestone;
+module.exports.withTotals = withTotals;

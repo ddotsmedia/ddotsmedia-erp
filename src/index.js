@@ -51,6 +51,7 @@ app.use('/api/projects',     require('./routes/projects'));
 app.use('/api/tasks',        require('./routes/tasks'));
 app.use('/api/assets',       require('./routes/assets'));
 app.use('/api/logistics',    require('./routes/logistics'));
+app.use('/api/logistics',    require('./routes/logistics_ext'));
 app.use('/api/pdf',          require('./routes/pdf'));
 app.use('/api/crm-adv',      require('./routes/crm_advanced'));
 app.use('/api/hr-perf',      require('./routes/hr_performance'));
