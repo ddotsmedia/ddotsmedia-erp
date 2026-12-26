@@ -13294,6 +13294,411 @@ function FinanceDashboard(){
   </div>);
 }
 
+const LJ_STATUSES=[['booked','Booked','gray'],['pickup','Pickup','blue'],['in_transit','In transit','blue'],['arrived','Arrived','yellow'],['delivered','Delivered','green'],['on_hold','On hold','yellow'],['cancelled','Cancelled','red']];
+const LJ_MODES=['road','air','sea','courier','multimodal'];
+const ljAed=n=>`AED ${(Number(n)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+
+function LogisticsModule(){
+  const [tab,setTab]=useState('jobs');
+  const TABS=[['jobs','Jobs'],['movements','Movement Requests'],['rates','Rate Cards'],['profit','Profitability'],['setup','Setup']];
+  const COMPS={jobs:LogisticsJobs,movements:LogisticsMovements,rates:LogisticsRateCards,profit:LogisticsProfitability,setup:LogisticsSetup};
+  const Comp=COMPS[tab];
+  return(<div>
+    <div className="tabs">{TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}</div>
+    <Comp/>
+  </div>);
+}
+
+function LogisticsProfitability(){
+  const [s,setS]=useState(null);
+  const [jobs,setJobs]=useState([]);
+  useEffect(()=>{api('GET','/logistics/summary').then(setS).catch(()=>{});api('GET','/logistics/jobs').then(setJobs).catch(()=>{});},[]);
+  if(!s) return <div className="empty">Loading…</div>;
+  const flagged=jobs.filter(j=>j.marginFlag);
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Jobs</div><div className="value">{s.totalJobs}</div></div>
+      <div className="stat"><div className="label">Revenue</div><div className="value" style={{fontSize:14,color:'#16a34a'}}>{ljAed(s.revenue)}</div></div>
+      <div className="stat"><div className="label">Job Cost</div><div className="value" style={{fontSize:14,color:'#dc2626'}}>{ljAed(s.cost)}</div></div>
+      <div className="stat"><div className="label">Gross Margin</div><div className="value" style={{fontSize:14}}>{s.marginPct===null?'—':`${s.marginPct}%`}</div></div>
+    </div>
+    <p style={{fontSize:12,color:'#64748b',margin:'8px 0'}}>Jobs below {s.minMarginPct}% gross margin are flagged for review: {s.flaggedJobs}.</p>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Job</th><th>Customer</th><th>Status</th><th>Revenue</th><th>Cost</th><th>Profit</th><th>Margin</th></tr></thead>
+      <tbody>{jobs.map(j=>(
+        <tr key={j.id} style={j.marginFlag?{background:'#fef2f2'}:undefined}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{j.code}</td>
+          <td>{j.customerName||j.deliveryCustomer||'—'}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{j.status}</span></td>
+          <td>{ljAed(j.revenue)}</td><td>{ljAed(j.cost)}</td>
+          <td style={{fontWeight:500}}>{ljAed(j.profit)}</td>
+          <td style={{color:j.marginFlag?'#dc2626':'inherit',fontWeight:j.marginFlag?600:400}}>{j.marginPct===null?'—':`${j.marginPct}%`}</td>
+        </tr>))}
+        {jobs.length===0&&<tr><td colSpan={7} className="empty">No jobs yet</td></tr>}
+      </tbody>
+    </table></div></div>
+    {flagged.length>0&&<p style={{fontSize:12,color:'#dc2626',marginTop:8}}>Review: {flagged.map(j=>j.code).join(', ')}</p>}
+  </div>);
+}
+
+function LogisticsJobs(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [deliveryCustomers,setDeliveryCustomers]=useState([]);
+  const [filter,setFilter]=useState('all');
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({mode:'road'});
+  const [detailId,setDetailId]=useState(null);
+  const load=()=>api('GET',`/logistics/jobs?status=${filter}`).then(setRows).catch(()=>{});
+  useEffect(()=>{load();},[filter]);
+  useEffect(()=>{api('GET','/customers').then(setCusts).catch(()=>{});api('GET','/logistics/delivery-customers').then(setDeliveryCustomers).catch(()=>{});},[]);
+  async function save(){try{await api('POST','/logistics/jobs',form);setModal(false);setForm({mode:'road'});load();}catch(e){alert(e.message);}}
+  const badge=s=>{const x=LJ_STATUSES.find(([k])=>k===s);return <span className={`badge badge-${x?x[2]:'gray'}`}>{x?x[1]:s}</span>;};
+  return(<div>
+    <div className="toolbar" style={{display:'flex',gap:8,alignItems:'center'}}>
+      <select value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="all">All statuses</option>
+        {LJ_STATUSES.map(([k,l])=><option key={k} value={k}>{l}</option>)}
+      </select>
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Job</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Job</th><th>Customer</th><th>Mode</th><th>Route</th><th>CBM</th><th>Weight (kg)</th><th>Status</th><th>Margin</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id} style={{cursor:'pointer'}} onClick={()=>setDetailId(r.id)}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{r.code}</td>
+          <td>{r.customerName||r.deliveryCustomer||'—'}</td>
+          <td style={{fontSize:12}}>{r.mode}</td>
+          <td style={{fontSize:12}}>{r.origin||'—'} → {r.destination||'—'}</td>
+          <td style={{fontSize:12}}>{r.cbm||0}</td>
+          <td style={{fontSize:12}}>{r.weightKg||0}</td>
+          <td>{badge(r.status)}</td>
+          <td style={{color:r.marginFlag?'#dc2626':'inherit'}}>{r.marginPct===null?'—':`${r.marginPct}%`}</td>
+        </tr>))}
+        {rows.length===0&&<tr><td colSpan={8} className="empty">No logistics jobs</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}><h2>New Logistics Job</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Contract customer</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value})}>
+              <option value="">Select...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></div>
+          <div className="form-group"><label>Delivery customer</label>
+            <select value={form.deliveryCustomerId||''} onChange={e=>setForm({...form,deliveryCustomerId:e.target.value})}>
+              <option value="">Select...</option>{deliveryCustomers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
+          <div className="form-group"><label>Mode</label>
+            <select value={form.mode} onChange={e=>setForm({...form,mode:e.target.value})}>{LJ_MODES.map(m=><option key={m} value={m}>{m}</option>)}</select></div>
+          <div className="form-group"><label>ETA</label><input type="date" value={form.eta||''} onChange={e=>setForm({...form,eta:e.target.value})}/></div>
+          <div className="form-group"><label>Origin</label><input value={form.origin||''} onChange={e=>setForm({...form,origin:e.target.value})}/></div>
+          <div className="form-group"><label>Destination</label><input value={form.destination||''} onChange={e=>setForm({...form,destination:e.target.value})}/></div>
+          <div className="form-group"><label>Consignee</label><input value={form.consignee||''} onChange={e=>setForm({...form,consignee:e.target.value})}/></div>
+          <div className="form-group"><label>Pieces</label><input type="number" value={form.pieces||''} onChange={e=>setForm({...form,pieces:e.target.value})}/></div>
+          <div className="form-group"><label>Weight (kg)</label><input type="number" value={form.weightKg||''} onChange={e=>setForm({...form,weightKg:e.target.value})}/></div>
+          <div className="form-group"><label>CBM</label><input type="number" step="0.001" value={form.cbm||''} onChange={e=>setForm({...form,cbm:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create Job</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {detailId&&<LogisticsJobDetail id={detailId} onClose={()=>{setDetailId(null);load();}} badge={badge}/>}
+  </div>);
+}
+
+function CargoLines({jobId,onChange}){
+  const [rows,setRows]=useState([]);
+  const [specs,setSpecs]=useState([]);
+  const [f,setF]=useState({qty:'',uom:'unit',factor:'1'});
+  const load=()=>api('GET',`/logistics/jobs/${jobId}/cargo`).then(setRows).catch(()=>{});
+  useEffect(()=>{load();api('GET','/logistics/product-specs').then(setSpecs).catch(()=>{});},[jobId]);
+  async function add(){try{await api('POST',`/logistics/jobs/${jobId}/cargo`,f);setF({qty:'',uom:'unit',factor:'1'});load();onChange&&onChange();}catch(e){alert(e.message);}}
+  async function del(cid){try{await api('DELETE',`/logistics/jobs/${jobId}/cargo/${cid}`);load();onChange&&onChange();}catch(e){alert(e.message);}}
+  return(<div>
+    <table><tbody>{rows.map(r=><tr key={r.id}><td>{r.description||specs.find(s=>s.productId===r.productId)?.name||'Item'}</td><td style={{fontSize:12}}>{r.qty} {r.uom}{r.factor!==1?` × ${r.factor}`:''} = {r.baseQty} base</td><td style={{fontSize:12}}>{r.cbm} CBM · {r.weightKg} kg</td><td><button className="btn btn-sm btn-ghost" onClick={()=>del(r.id)}>✕</button></td></tr>)}</tbody></table>
+    <div style={{display:'flex',gap:8,marginTop:6,flexWrap:'wrap'}}>
+      <select value={f.productId||''} onChange={e=>setF({...f,productId:e.target.value})}><option value="">Free text item</option>{specs.map(s=><option key={s.productId} value={s.productId}>{s.name}</option>)}</select>
+      <input placeholder="Description" value={f.description||''} onChange={e=>setF({...f,description:e.target.value})} style={{flex:1}}/>
+      <input type="number" placeholder="Qty" value={f.qty} onChange={e=>setF({...f,qty:e.target.value})} style={{width:80}}/>
+      <input placeholder="UoM" value={f.uom} onChange={e=>setF({...f,uom:e.target.value})} style={{width:80}}/>
+      <input type="number" placeholder="Factor to base" value={f.factor} onChange={e=>setF({...f,factor:e.target.value})} style={{width:110}}/>
+      {!f.productId&&<><input type="number" step="0.0001" placeholder="CBM/unit" value={f.cbmPerUnit||''} onChange={e=>setF({...f,cbmPerUnit:e.target.value})} style={{width:100}}/><input type="number" step="0.01" placeholder="kg/unit" value={f.unitWeightKg||''} onChange={e=>setF({...f,unitWeightKg:e.target.value})} style={{width:90}}/></>}
+      <button className="btn btn-sm btn-primary" onClick={add}>Add</button>
+    </div>
+  </div>);
+}
+
+function LogisticsJobDetail({id,onClose,badge}){
+  const [job,setJob]=useState(null);
+  const [cost,setCost]=useState({type:'freight'});
+  const [rev,setRev]=useState({});
+  const [status,setStatus]=useState({status:'in_transit',note:''});
+  const load=()=>api('GET',`/logistics/jobs/${id}`).then(setJob).catch(e=>alert(e.message));
+  useEffect(()=>{load();},[id]);
+  async function addCost(){try{await api('POST',`/logistics/jobs/${id}/costs`,cost);setCost({type:'freight'});load();}catch(e){alert(e.message);}}
+  async function addRev(){try{await api('POST',`/logistics/jobs/${id}/revenues`,rev);setRev({});load();}catch(e){alert(e.message);}}
+  async function delCost(cid){try{await api('DELETE',`/logistics/jobs/${id}/costs/${cid}`);load();}catch(e){alert(e.message);}}
+  async function delRev(rid){try{await api('DELETE',`/logistics/jobs/${id}/revenues/${rid}`);load();}catch(e){alert(e.message);}}
+  async function setSt(){try{await api('PATCH',`/logistics/jobs/${id}/status`,status);setStatus({...status,note:''});load();}catch(e){alert(e.message);}}
+  if(!job) return null;
+  return(<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&onClose()}>
+    <div className="modal" style={{maxWidth:760}}>
+      <h2 style={{display:'flex',alignItems:'center',gap:12}}>{job.code} {badge(job.status)}</h2>
+      <p style={{fontSize:13,color:'#64748b'}}>{job.customerName||'—'} {job.deliveryCustomer?`· ${job.deliveryCustomer}`:''} · {job.mode} · {job.origin||'—'} → {job.destination||'—'}</p>
+      <p style={{fontSize:13}}>Revenue {ljAed(job.revenue)} · Cost {ljAed(job.cost)} · Profit {ljAed(job.profit)} · Margin <span style={{color:job.marginFlag?'#dc2626':'inherit',fontWeight:600}}>{job.marginPct===null?'—':`${job.marginPct}%`}</span></p>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Update status</h3>
+      <div style={{display:'flex',gap:8}}>
+        <select value={status.status} onChange={e=>setStatus({...status,status:e.target.value})}>{LJ_STATUSES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
+        <input placeholder="Note (e.g. POD signed)" value={status.note} onChange={e=>setStatus({...status,note:e.target.value})} style={{flex:1}}/>
+        <button className="btn btn-sm btn-primary" onClick={setSt}>Save</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Revenue</h3>
+      <table><tbody>{job.revenues.map(r=><tr key={r.id}><td>{r.description||'—'}</td><td>{ljAed(r.amount)}</td><td><button className="btn btn-sm btn-ghost" onClick={()=>delRev(r.id)}>✕</button></td></tr>)}</tbody></table>
+      <div style={{display:'flex',gap:8,marginTop:6}}>
+        <input placeholder="Charge description" value={rev.description||''} onChange={e=>setRev({...rev,description:e.target.value})} style={{flex:1}}/>
+        <input type="number" placeholder="Amount" value={rev.amount||''} onChange={e=>setRev({...rev,amount:e.target.value})} style={{width:120}}/>
+        <button className="btn btn-sm btn-primary" onClick={addRev}>Add</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Job cost</h3>
+      <table><tbody>{job.costs.map(c=><tr key={c.id}><td>{c.type}</td><td>{c.supplier||'—'}</td><td>{c.description||'—'}</td><td>{ljAed(c.amount)}</td><td><button className="btn btn-sm btn-ghost" onClick={()=>delCost(c.id)}>✕</button></td></tr>)}</tbody></table>
+      <div style={{display:'flex',gap:8,marginTop:6,flexWrap:'wrap'}}>
+        <select value={cost.type} onChange={e=>setCost({...cost,type:e.target.value})}>{['freight','fuel','customs','handling','labour','storage','toll','other'].map(t=><option key={t} value={t}>{t}</option>)}</select>
+        <input placeholder="Supplier" value={cost.supplier||''} onChange={e=>setCost({...cost,supplier:e.target.value})} style={{flex:1}}/>
+        <input placeholder="Description" value={cost.description||''} onChange={e=>setCost({...cost,description:e.target.value})} style={{flex:1}}/>
+        <input type="number" placeholder="Amount" value={cost.amount||''} onChange={e=>setCost({...cost,amount:e.target.value})} style={{width:120}}/>
+        <button className="btn btn-sm btn-primary" onClick={addCost}>Add</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Cargo lines</h3>
+      <CargoLines jobId={id} onChange={load}/>
+
+      <LogisticsPOD jobId={id} onSaved={load}/>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Milestones</h3>
+      <ul style={{fontSize:12,paddingLeft:16}}>{job.milestones.map(m=><li key={m.id}>{new Date(m.at).toLocaleString('en-AE')} — {m.status}{m.note?`: ${m.note}`:''}</li>)}</ul>
+
+      <div style={{display:'flex',justifyContent:'flex-end',marginTop:12}}><button className="btn btn-ghost" onClick={onClose}>Close</button></div>
+    </div>
+  </div>);
+}
+
+function LogisticsMovements(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [dcs,setDcs]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({type:'outbound'});
+  const load=()=>api('GET','/logistics/movements').then(setRows).catch(()=>{});
+  useEffect(()=>{load();api('GET','/customers').then(setCusts).catch(()=>{});},[]);
+  useEffect(()=>{if(form.customerId)api('GET',`/logistics/delivery-customers?customerId=${form.customerId}`).then(setDcs).catch(()=>{});else setDcs([]);},[form.customerId]);
+  async function save(){try{await api('POST','/logistics/movements',form);setModal(false);setForm({type:'outbound'});load();}catch(e){alert(e.message);}}
+  async function act(id,action){try{await api('PATCH',`/logistics/movements/${id}/review`,{action});load();}catch(e){alert(e.message);}}
+  async function convert(id){try{const r=await api('POST',`/logistics/movements/${id}/convert`);alert(`Job ${r.code} created`);load();}catch(e){alert(e.message);}}
+  const color={submitted:'blue',under_review:'yellow',approved:'green',rejected:'red',processing:'gray'};
+  return(<div>
+    <div className="toolbar"><button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Movement Request</button></div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Request</th><th>Customer</th><th>Delivery customer</th><th>Type</th><th>Expected</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{r.code}{r.jobId&&<div style={{fontSize:10,color:'#64748b'}}>linked job</div>}</td>
+          <td>{r.customerName||'—'}</td><td>{r.deliveryCustomerName||'—'}</td>
+          <td style={{fontSize:12}}>{r.type}</td>
+          <td style={{fontSize:12}}>{r.expectedDate||'—'}</td>
+          <td><span className={`badge badge-${color[r.status]||'gray'}`}>{r.status.replace('_',' ')}</span></td>
+          <td style={{display:'flex',gap:4,flexWrap:'wrap'}}>
+            {r.status==='submitted'&&<button className="btn btn-sm btn-ghost" onClick={()=>act(r.id,'review')}>Start review</button>}
+            {r.status==='under_review'&&<><button className="btn btn-sm btn-primary" onClick={()=>act(r.id,'approve')}>Approve</button><button className="btn btn-sm btn-ghost" onClick={()=>act(r.id,'reject')}>Reject</button></>}
+            {r.status==='approved'&&!r.jobId&&<button className="btn btn-sm btn-primary" onClick={()=>convert(r.id)}>Create job</button>}
+          </td>
+        </tr>))}
+        {rows.length===0&&<tr><td colSpan={7} className="empty">No movement requests</td></tr>}
+      </tbody>
+    </table></div></div>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}><h2>New Movement Request</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Contract customer</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value,deliveryCustomerId:''})}>
+              <option value="">Select...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          <div className="form-group"><label>Delivery customer</label>
+            <select value={form.deliveryCustomerId||''} onChange={e=>setForm({...form,deliveryCustomerId:e.target.value})}>
+              <option value="">Select...</option>{dcs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
+          <div className="form-group"><label>Type</label>
+            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})}>{['inbound','outbound','transfer','return'].map(t=><option key={t} value={t}>{t}</option>)}</select></div>
+          <div className="form-group"><label>Expected date</label><input type="date" value={form.expectedDate||''} onChange={e=>setForm({...form,expectedDate:e.target.value})}/></div>
+          <div className="form-group"><label>Origin</label><input value={form.origin||''} onChange={e=>setForm({...form,origin:e.target.value})}/></div>
+          <div className="form-group"><label>Destination</label><input value={form.destination||''} onChange={e=>setForm({...form,destination:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Details</label><textarea value={form.details||''} onChange={e=>setForm({...form,details:e.target.value})}/></div>
+        </div>
+        <p style={{fontSize:12,color:'#64748b'}}>Stock is not reserved until the ABH team approves the request.</p>
+        <div style={{display:'flex',gap:8,marginTop:12}}><button className="btn btn-primary" onClick={save}>Submit</button><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button></div>
+      </div></div>}
+  </div>);
+}
+
+function LogisticsRateCards(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({mode:'road',pricingMethod:'per_kg',minCharge:0,currency:'AED'});
+  const [q,setQ]=useState({mode:'road',weightKg:'',cbm:'',pieces:''});
+  const [quote,setQuote]=useState(null);
+  const load=()=>api('GET','/logistics/rates').then(setRows).catch(()=>{});
+  useEffect(()=>{load();api('GET','/customers').then(setCusts).catch(()=>{});},[]);
+  async function save(){try{await api('POST','/logistics/rates',form);setModal(false);setForm({mode:'road',pricingMethod:'per_kg',minCharge:0,currency:'AED'});load();}catch(e){alert(e.message);}}
+  async function review(id,action){try{await api('PATCH',`/logistics/rates/${id}/review`,{action});load();}catch(e){alert(e.message);}}
+  async function lookup(){try{setQuote(await api('POST','/logistics/rates/lookup',q));}catch(e){alert(e.message);}}
+  const color={pending_approval:'yellow',approved:'green',rejected:'red'};
+  return(<div>
+    <div className="toolbar" style={{display:'flex',gap:8}}>
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Rate Card</button>
+    </div>
+    <div className="card" style={{padding:16,marginBottom:12}}>
+      <h3 style={{fontSize:14,marginTop:0}}>Quote calculator</h3>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <select value={q.customerId||''} onChange={e=>setQ({...q,customerId:e.target.value})}><option value="">Generic rate</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <input placeholder="Origin" value={q.origin||''} onChange={e=>setQ({...q,origin:e.target.value})}/>
+        <input placeholder="Destination" value={q.destination||''} onChange={e=>setQ({...q,destination:e.target.value})}/>
+        <select value={q.mode} onChange={e=>setQ({...q,mode:e.target.value})}>{['road','air','sea','courier','multimodal'].map(m=><option key={m} value={m}>{m}</option>)}</select>
+        <input type="number" placeholder="Kg" value={q.weightKg} onChange={e=>setQ({...q,weightKg:e.target.value})} style={{width:90}}/>
+        <input type="number" placeholder="CBM" value={q.cbm} onChange={e=>setQ({...q,cbm:e.target.value})} style={{width:90}}/>
+        <input type="number" placeholder="Pieces" value={q.pieces} onChange={e=>setQ({...q,pieces:e.target.value})} style={{width:90}}/>
+        <button className="btn btn-sm btn-primary" onClick={lookup}>Quote</button>
+      </div>
+      {quote&&<p style={{marginBottom:0,fontSize:13}}>{quote.found?<>Charge <b>{ljAed(quote.charge)}</b> using {quote.rateCode} ({quote.pricingMethod}, rate {quote.rate}, minimum {quote.minCharge}).</>:'No approved rate card covers this lane.'}</p>}
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Code</th><th>Customer</th><th>Lane</th><th>Mode</th><th>Pricing</th><th>Rate</th><th>Min</th><th>Valid</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{r.code}</td>
+          <td>{r.customerName||'Generic'}</td>
+          <td style={{fontSize:12}}>{r.origin||'—'} → {r.destination||'—'}</td>
+          <td style={{fontSize:12}}>{r.mode}</td>
+          <td style={{fontSize:12}}>{r.pricingMethod}</td>
+          <td>{r.rate} {r.currency}</td><td>{r.minCharge}</td>
+          <td style={{fontSize:11}}>{r.validFrom||'—'} to {r.validTo||'open'}</td>
+          <td><span className={`badge badge-${color[r.status]||'gray'}`}>{r.status.replace('_',' ')}</span></td>
+          <td style={{display:'flex',gap:4}}>
+            {r.status==='pending_approval'&&<><button className="btn btn-sm btn-primary" onClick={()=>review(r.id,'approve')}>Approve</button><button className="btn btn-sm btn-ghost" onClick={()=>review(r.id,'reject')}>Reject</button></>}
+          </td>
+        </tr>))}
+        {rows.length===0&&<tr><td colSpan={10} className="empty">No rate cards</td></tr>}
+      </tbody>
+    </table></div></div>
+    <p style={{fontSize:12,color:'#64748b'}}>The person who created a rate card cannot approve it. Only approved, in-date rates are used for quotes.</p>
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}><h2>New Rate Card</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Customer (blank = generic)</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value})}><option value="">Generic</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          <div className="form-group"><label>Mode</label>
+            <select value={form.mode} onChange={e=>setForm({...form,mode:e.target.value})}>{['road','air','sea','courier','multimodal','any'].map(m=><option key={m} value={m}>{m}</option>)}</select></div>
+          <div className="form-group"><label>Origin</label><input value={form.origin||''} onChange={e=>setForm({...form,origin:e.target.value})}/></div>
+          <div className="form-group"><label>Destination</label><input value={form.destination||''} onChange={e=>setForm({...form,destination:e.target.value})}/></div>
+          <div className="form-group"><label>Pricing</label>
+            <select value={form.pricingMethod} onChange={e=>setForm({...form,pricingMethod:e.target.value})}>{[['per_kg','per kg'],['per_cbm','per CBM'],['per_piece','per piece'],['flat','flat']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
+          <div className="form-group"><label>Rate (AED)</label><input type="number" step="0.01" value={form.rate||''} onChange={e=>setForm({...form,rate:e.target.value})}/></div>
+          <div className="form-group"><label>Minimum charge (AED)</label><input type="number" step="0.01" value={form.minCharge} onChange={e=>setForm({...form,minCharge:e.target.value})}/></div>
+          <div className="form-group"><label>Valid from</label><input type="date" value={form.validFrom||''} onChange={e=>setForm({...form,validFrom:e.target.value})}/></div>
+          <div className="form-group"><label>Valid to</label><input type="date" value={form.validTo||''} onChange={e=>setForm({...form,validTo:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:12}}><button className="btn btn-primary" onClick={save}>Create (pending approval)</button><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button></div>
+      </div></div>}
+  </div>);
+}
+
+function LogisticsSetup(){
+  const [specs,setSpecs]=useState([]);
+  const [dcs,setDcs]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [dc,setDc]=useState({});
+  const load=()=>{api('GET','/logistics/product-specs').then(setSpecs).catch(()=>{});api('GET','/logistics/delivery-customers').then(setDcs).catch(()=>{});};
+  useEffect(()=>{load();api('GET','/customers').then(setCusts).catch(()=>{});},[]);
+  async function saveSpec(s,patch){try{await api('PUT',`/logistics/product-specs/${s.productId}`,{baseUom:s.baseUom,cbmPerUnit:s.cbmPerUnit,unitWeightKg:s.unitWeightKg,...patch});load();}catch(e){alert(e.message);}}
+  async function addDc(){try{await api('POST','/logistics/delivery-customers',dc);setDc({});load();}catch(e){alert(e.message);}}
+  return(<div>
+    <h3 style={{fontSize:14}}>Product CBM and UoM</h3>
+    <p style={{fontSize:12,color:'#64748b'}}>CBM and weight per base unit. Cargo lines use these to calculate job totals.</p>
+    <div className="card" style={{padding:0,marginBottom:16}}><div className="table-wrap"><table>
+      <thead><tr><th>Product</th><th>Base UoM</th><th>CBM per unit</th><th>Weight per unit (kg)</th></tr></thead>
+      <tbody>{specs.map(s=>(
+        <tr key={s.productId}>
+          <td>{s.name}</td>
+          <td><input defaultValue={s.baseUom} onBlur={e=>e.target.value!==s.baseUom&&saveSpec(s,{baseUom:e.target.value})} style={{width:90}}/></td>
+          <td><input type="number" step="0.0001" defaultValue={s.cbmPerUnit} onBlur={e=>Number(e.target.value)!==s.cbmPerUnit&&saveSpec(s,{cbmPerUnit:e.target.value})} style={{width:110}}/></td>
+          <td><input type="number" step="0.01" defaultValue={s.unitWeightKg} onBlur={e=>Number(e.target.value)!==s.unitWeightKg&&saveSpec(s,{unitWeightKg:e.target.value})} style={{width:110}}/></td>
+        </tr>))}
+        {specs.length===0&&<tr><td colSpan={4} className="empty">No products</td></tr>}
+      </tbody>
+    </table></div></div>
+    <h3 style={{fontSize:14}}>Delivery customers</h3>
+    <div className="card" style={{padding:0,marginBottom:12}}><div className="table-wrap"><table>
+      <thead><tr><th>Name</th><th>Contract customer</th><th>Address</th><th>Contact</th></tr></thead>
+      <tbody>{dcs.map(d=><tr key={d.id}><td>{d.name}</td><td>{customers.find(c=>c.id===d.customerId)?.name||'—'}</td><td style={{fontSize:12}}>{d.address||'—'}</td><td style={{fontSize:12}}>{d.contact||'—'}</td></tr>)}
+        {dcs.length===0&&<tr><td colSpan={4} className="empty">None yet</td></tr>}</tbody>
+    </table></div></div>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+      <select value={dc.customerId||''} onChange={e=>setDc({...dc,customerId:e.target.value})}><option value="">Contract customer...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+      <input placeholder="Delivery customer name" value={dc.name||''} onChange={e=>setDc({...dc,name:e.target.value})}/>
+      <input placeholder="Address" value={dc.address||''} onChange={e=>setDc({...dc,address:e.target.value})}/>
+      <input placeholder="Contact" value={dc.contact||''} onChange={e=>setDc({...dc,contact:e.target.value})}/>
+      <button className="btn btn-primary" onClick={addDc}>Add delivery customer</button>
+    </div>
+  </div>);
+}
+
+// Reads an image file and returns it as a compact data URL (max 1600px wide, JPEG 0.8).
+function readImageFile(file){
+  return new Promise((resolve,reject)=>{
+    const fr=new FileReader();
+    fr.onerror=reject;
+    fr.onload=()=>{const img=new Image();img.onerror=reject;img.onload=()=>{
+      const scale=Math.min(1,1600/img.width);const c=document.createElement('canvas');
+      c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);resolve(c.toDataURL('image/jpeg',0.8));};img.src=fr.result;};
+    fr.readAsDataURL(file);
+  });
+}
+
+function LogisticsPOD({jobId,onSaved}){
+  const [pod,setPod]=useState(null);
+  const [name,setName]=useState('');
+  const [photo,setPhoto]=useState('');
+  const [sig,setSig]=useState('');
+  const [busy,setBusy]=useState(false);
+  const load=()=>api('GET',`/logistics/jobs/${jobId}/pod`).then(setPod).catch(()=>{});
+  useEffect(()=>{load();},[jobId]);
+  async function pick(e,setter){const f=e.target.files&&e.target.files[0];if(!f)return;try{setter(await readImageFile(f));}catch(err){alert('Could not read image');}}
+  async function save(){
+    if(!name){alert('Enter the recipient name');return;}
+    setBusy(true);
+    let latitude,longitude;
+    try{const p=await new Promise((res,rej)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(res,rej,{timeout:5000}):rej());latitude=p.coords.latitude;longitude=p.coords.longitude;}catch(_){}
+    try{await api('POST',`/logistics/jobs/${jobId}/pod`,{recipientName:name,photoData:photo||undefined,signatureData:sig||undefined,latitude,longitude});setName('');setPhoto('');setSig('');load();onSaved&&onSaved();}
+    catch(e){alert(e.message);}finally{setBusy(false);}
+  }
+  return(<div>
+    <h3 style={{fontSize:14,marginTop:12}}>Proof of delivery (ePOD)</h3>
+    {pod&&<div style={{fontSize:12,marginBottom:8}}>Received by <b>{pod.recipientName}</b> on {new Date(pod.receivedAt).toLocaleString('en-AE')} (captured by {pod.capturedBy}){pod.photoData&&<img src={pod.photoData} alt="POD photo" style={{display:'block',maxWidth:200,marginTop:6,borderRadius:6}}/>}{pod.signatureData&&<img src={pod.signatureData} alt="Signature" style={{display:'block',maxWidth:200,marginTop:6,background:'#fff'}}/>}</div>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
+      <input placeholder="Recipient name" value={name} onChange={e=>setName(e.target.value)} style={{flex:1}}/>
+      <label style={{fontSize:12}}>Photo <input type="file" accept="image/*" capture="environment" onChange={e=>pick(e,setPhoto)}/></label>
+      <label style={{fontSize:12}}>Signature image <input type="file" accept="image/*" onChange={e=>pick(e,setSig)}/></label>
+      <button className="btn btn-sm btn-primary" disabled={busy} onClick={save}>{busy?'Saving…':'Record delivery'}</button>
+    </div>
+  </div>);
+}
+
 const NAV=[
   {section:'Main'},
   {id:'dashboard',      label:'Dashboard',           icon:'📊',C:Dashboard},
@@ -13320,6 +13725,8 @@ const NAV=[
   {section:'Projects'},
   {id:'projects',       label:'Projects & Tasks',    icon:'🎯',C:ProjectsModule},
   {id:'assets',         label:'Asset Register',      icon:'🏢',C:AssetsModule},
+  {section:'Logistics'},
+  {id:'logistics',      label:'Logistics Jobs',      icon:'🚚',C:LogisticsModule},
   {section:'Smart Reports'},
   {id:'aging-buckets',  label:'Customer Aging',      icon:'⏰',C:CustomerAgingReport},
   {id:'reorder',        label:'Reorder Suggestions', icon:'🔔',C:ReorderSuggestions},
