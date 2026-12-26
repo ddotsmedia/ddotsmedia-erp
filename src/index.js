@@ -20,6 +20,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 app.use(rateLimit({ windowMs: 15*60*1000, max: 2000 }));
 
+app.use('/api', require('./middleware/readonly'));
 app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/companies',  require('./routes/companies'));
 app.use('/api/dashboard',  require('./routes/dashboard'));
