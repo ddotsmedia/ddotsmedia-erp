@@ -13294,6 +13294,170 @@ function FinanceDashboard(){
   </div>);
 }
 
+const LJ_STATUSES=[['booked','Booked','gray'],['pickup','Pickup','blue'],['in_transit','In transit','blue'],['arrived','Arrived','yellow'],['delivered','Delivered','green'],['on_hold','On hold','yellow'],['cancelled','Cancelled','red']];
+const LJ_MODES=['road','air','sea','courier','multimodal'];
+const ljAed=n=>`AED ${(Number(n)||0).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+
+function LogisticsModule(){
+  const [tab,setTab]=useState('jobs');
+  const TABS=[['jobs','Jobs'],['profit','Profitability']];
+  return(<div>
+    <div className="tabs">{TABS.map(([t,l])=><div key={t} className={`tab${tab===t?' active':''}`} onClick={()=>setTab(t)}>{l}</div>)}</div>
+    {tab==='jobs'?<LogisticsJobs/>:<LogisticsProfitability/>}
+  </div>);
+}
+
+function LogisticsProfitability(){
+  const [s,setS]=useState(null);
+  const [jobs,setJobs]=useState([]);
+  useEffect(()=>{api('GET','/logistics/summary').then(setS).catch(()=>{});api('GET','/logistics/jobs').then(setJobs).catch(()=>{});},[]);
+  if(!s) return <div className="empty">Loading…</div>;
+  const flagged=jobs.filter(j=>j.marginFlag);
+  return(<div>
+    <div className="stat-grid" style={{gridTemplateColumns:'repeat(4,1fr)'}}>
+      <div className="stat"><div className="label">Jobs</div><div className="value">{s.totalJobs}</div></div>
+      <div className="stat"><div className="label">Revenue</div><div className="value" style={{fontSize:14,color:'#16a34a'}}>{ljAed(s.revenue)}</div></div>
+      <div className="stat"><div className="label">Job Cost</div><div className="value" style={{fontSize:14,color:'#dc2626'}}>{ljAed(s.cost)}</div></div>
+      <div className="stat"><div className="label">Gross Margin</div><div className="value" style={{fontSize:14}}>{s.marginPct===null?'—':`${s.marginPct}%`}</div></div>
+    </div>
+    <p style={{fontSize:12,color:'#64748b',margin:'8px 0'}}>Jobs below {s.minMarginPct}% gross margin are flagged for review: {s.flaggedJobs}.</p>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Job</th><th>Customer</th><th>Status</th><th>Revenue</th><th>Cost</th><th>Profit</th><th>Margin</th></tr></thead>
+      <tbody>{jobs.map(j=>(
+        <tr key={j.id} style={j.marginFlag?{background:'#fef2f2'}:undefined}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{j.code}</td>
+          <td>{j.customerName||j.deliveryCustomer||'—'}</td>
+          <td><span className="badge badge-gray" style={{fontSize:10}}>{j.status}</span></td>
+          <td>{ljAed(j.revenue)}</td><td>{ljAed(j.cost)}</td>
+          <td style={{fontWeight:500}}>{ljAed(j.profit)}</td>
+          <td style={{color:j.marginFlag?'#dc2626':'inherit',fontWeight:j.marginFlag?600:400}}>{j.marginPct===null?'—':`${j.marginPct}%`}</td>
+        </tr>))}
+        {jobs.length===0&&<tr><td colSpan={7} className="empty">No jobs yet</td></tr>}
+      </tbody>
+    </table></div></div>
+    {flagged.length>0&&<p style={{fontSize:12,color:'#dc2626',marginTop:8}}>Review: {flagged.map(j=>j.code).join(', ')}</p>}
+  </div>);
+}
+
+function LogisticsJobs(){
+  const [rows,setRows]=useState([]);
+  const [customers,setCusts]=useState([]);
+  const [filter,setFilter]=useState('all');
+  const [modal,setModal]=useState(false);
+  const [form,setForm]=useState({mode:'road'});
+  const [detailId,setDetailId]=useState(null);
+  const load=()=>api('GET',`/logistics/jobs?status=${filter}`).then(setRows).catch(()=>{});
+  useEffect(()=>{load();},[filter]);
+  useEffect(()=>{api('GET','/customers').then(setCusts).catch(()=>{});},[]);
+  async function save(){try{await api('POST','/logistics/jobs',form);setModal(false);setForm({mode:'road'});load();}catch(e){alert(e.message);}}
+  const badge=s=>{const x=LJ_STATUSES.find(([k])=>k===s);return <span className={`badge badge-${x?x[2]:'gray'}`}>{x?x[1]:s}</span>;};
+  return(<div>
+    <div className="toolbar" style={{display:'flex',gap:8,alignItems:'center'}}>
+      <select value={filter} onChange={e=>setFilter(e.target.value)}>
+        <option value="all">All statuses</option>
+        {LJ_STATUSES.map(([k,l])=><option key={k} value={k}>{l}</option>)}
+      </select>
+      <button className="btn btn-primary" onClick={()=>setModal(true)}>+ New Job</button>
+    </div>
+    <div className="card" style={{padding:0}}><div className="table-wrap"><table>
+      <thead><tr><th>Job</th><th>Customer</th><th>Mode</th><th>Route</th><th>CBM</th><th>Weight (kg)</th><th>Status</th><th>Margin</th></tr></thead>
+      <tbody>{rows.map(r=>(
+        <tr key={r.id} style={{cursor:'pointer'}} onClick={()=>setDetailId(r.id)}>
+          <td style={{color:'#14B8A6',fontFamily:'monospace'}}>{r.code}</td>
+          <td>{r.customerName||r.deliveryCustomer||'—'}</td>
+          <td style={{fontSize:12}}>{r.mode}</td>
+          <td style={{fontSize:12}}>{r.origin||'—'} → {r.destination||'—'}</td>
+          <td style={{fontSize:12}}>{r.cbm||0}</td>
+          <td style={{fontSize:12}}>{r.weightKg||0}</td>
+          <td>{badge(r.status)}</td>
+          <td style={{color:r.marginFlag?'#dc2626':'inherit'}}>{r.marginPct===null?'—':`${r.marginPct}%`}</td>
+        </tr>))}
+        {rows.length===0&&<tr><td colSpan={8} className="empty">No logistics jobs</td></tr>}
+      </tbody>
+    </table></div></div>
+
+    {modal&&<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
+      <div className="modal" style={{maxWidth:560}}><h2>New Logistics Job</h2>
+        <div className="form-grid">
+          <div className="form-group"><label>Contract customer</label>
+            <select value={form.customerId||''} onChange={e=>setForm({...form,customerId:e.target.value})}>
+              <option value="">Select...</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+            </select></div>
+          <div className="form-group"><label>Delivery customer</label><input value={form.deliveryCustomer||''} onChange={e=>setForm({...form,deliveryCustomer:e.target.value})}/></div>
+          <div className="form-group"><label>Mode</label>
+            <select value={form.mode} onChange={e=>setForm({...form,mode:e.target.value})}>{LJ_MODES.map(m=><option key={m} value={m}>{m}</option>)}</select></div>
+          <div className="form-group"><label>ETA</label><input type="date" value={form.eta||''} onChange={e=>setForm({...form,eta:e.target.value})}/></div>
+          <div className="form-group"><label>Origin</label><input value={form.origin||''} onChange={e=>setForm({...form,origin:e.target.value})}/></div>
+          <div className="form-group"><label>Destination</label><input value={form.destination||''} onChange={e=>setForm({...form,destination:e.target.value})}/></div>
+          <div className="form-group"><label>Consignee</label><input value={form.consignee||''} onChange={e=>setForm({...form,consignee:e.target.value})}/></div>
+          <div className="form-group"><label>Pieces</label><input type="number" value={form.pieces||''} onChange={e=>setForm({...form,pieces:e.target.value})}/></div>
+          <div className="form-group"><label>Weight (kg)</label><input type="number" value={form.weightKg||''} onChange={e=>setForm({...form,weightKg:e.target.value})}/></div>
+          <div className="form-group"><label>CBM</label><input type="number" step="0.001" value={form.cbm||''} onChange={e=>setForm({...form,cbm:e.target.value})}/></div>
+          <div className="form-group" style={{gridColumn:'1/-1'}}><label>Notes</label><textarea value={form.notes||''} onChange={e=>setForm({...form,notes:e.target.value})}/></div>
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:16}}>
+          <button className="btn btn-primary" onClick={save}>Create Job</button>
+          <button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>}
+
+    {detailId&&<LogisticsJobDetail id={detailId} onClose={()=>{setDetailId(null);load();}} badge={badge}/>}
+  </div>);
+}
+
+function LogisticsJobDetail({id,onClose,badge}){
+  const [job,setJob]=useState(null);
+  const [cost,setCost]=useState({type:'freight'});
+  const [rev,setRev]=useState({});
+  const [status,setStatus]=useState({status:'in_transit',note:''});
+  const load=()=>api('GET',`/logistics/jobs/${id}`).then(setJob).catch(e=>alert(e.message));
+  useEffect(()=>{load();},[id]);
+  async function addCost(){try{await api('POST',`/logistics/jobs/${id}/costs`,cost);setCost({type:'freight'});load();}catch(e){alert(e.message);}}
+  async function addRev(){try{await api('POST',`/logistics/jobs/${id}/revenues`,rev);setRev({});load();}catch(e){alert(e.message);}}
+  async function delCost(cid){try{await api('DELETE',`/logistics/jobs/${id}/costs/${cid}`);load();}catch(e){alert(e.message);}}
+  async function delRev(rid){try{await api('DELETE',`/logistics/jobs/${id}/revenues/${rid}`);load();}catch(e){alert(e.message);}}
+  async function setSt(){try{await api('PATCH',`/logistics/jobs/${id}/status`,status);setStatus({...status,note:''});load();}catch(e){alert(e.message);}}
+  if(!job) return null;
+  return(<div className="modal-bg" onClick={e=>e.target===e.currentTarget&&onClose()}>
+    <div className="modal" style={{maxWidth:760}}>
+      <h2 style={{display:'flex',alignItems:'center',gap:12}}>{job.code} {badge(job.status)}</h2>
+      <p style={{fontSize:13,color:'#64748b'}}>{job.customerName||'—'} {job.deliveryCustomer?`· ${job.deliveryCustomer}`:''} · {job.mode} · {job.origin||'—'} → {job.destination||'—'}</p>
+      <p style={{fontSize:13}}>Revenue {ljAed(job.revenue)} · Cost {ljAed(job.cost)} · Profit {ljAed(job.profit)} · Margin <span style={{color:job.marginFlag?'#dc2626':'inherit',fontWeight:600}}>{job.marginPct===null?'—':`${job.marginPct}%`}</span></p>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Update status</h3>
+      <div style={{display:'flex',gap:8}}>
+        <select value={status.status} onChange={e=>setStatus({...status,status:e.target.value})}>{LJ_STATUSES.map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
+        <input placeholder="Note (e.g. POD signed)" value={status.note} onChange={e=>setStatus({...status,note:e.target.value})} style={{flex:1}}/>
+        <button className="btn btn-sm btn-primary" onClick={setSt}>Save</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Revenue</h3>
+      <table><tbody>{job.revenues.map(r=><tr key={r.id}><td>{r.description||'—'}</td><td>{ljAed(r.amount)}</td><td><button className="btn btn-sm btn-ghost" onClick={()=>delRev(r.id)}>✕</button></td></tr>)}</tbody></table>
+      <div style={{display:'flex',gap:8,marginTop:6}}>
+        <input placeholder="Charge description" value={rev.description||''} onChange={e=>setRev({...rev,description:e.target.value})} style={{flex:1}}/>
+        <input type="number" placeholder="Amount" value={rev.amount||''} onChange={e=>setRev({...rev,amount:e.target.value})} style={{width:120}}/>
+        <button className="btn btn-sm btn-primary" onClick={addRev}>Add</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Job cost</h3>
+      <table><tbody>{job.costs.map(c=><tr key={c.id}><td>{c.type}</td><td>{c.supplier||'—'}</td><td>{c.description||'—'}</td><td>{ljAed(c.amount)}</td><td><button className="btn btn-sm btn-ghost" onClick={()=>delCost(c.id)}>✕</button></td></tr>)}</tbody></table>
+      <div style={{display:'flex',gap:8,marginTop:6,flexWrap:'wrap'}}>
+        <select value={cost.type} onChange={e=>setCost({...cost,type:e.target.value})}>{['freight','fuel','customs','handling','labour','storage','toll','other'].map(t=><option key={t} value={t}>{t}</option>)}</select>
+        <input placeholder="Supplier" value={cost.supplier||''} onChange={e=>setCost({...cost,supplier:e.target.value})} style={{flex:1}}/>
+        <input placeholder="Description" value={cost.description||''} onChange={e=>setCost({...cost,description:e.target.value})} style={{flex:1}}/>
+        <input type="number" placeholder="Amount" value={cost.amount||''} onChange={e=>setCost({...cost,amount:e.target.value})} style={{width:120}}/>
+        <button className="btn btn-sm btn-primary" onClick={addCost}>Add</button>
+      </div>
+
+      <h3 style={{fontSize:14,marginTop:12}}>Milestones</h3>
+      <ul style={{fontSize:12,paddingLeft:16}}>{job.milestones.map(m=><li key={m.id}>{new Date(m.at).toLocaleString('en-AE')} — {m.status}{m.note?`: ${m.note}`:''}</li>)}</ul>
+
+      <div style={{display:'flex',justifyContent:'flex-end',marginTop:12}}><button className="btn btn-ghost" onClick={onClose}>Close</button></div>
+    </div>
+  </div>);
+}
+
 const NAV=[
   {section:'Main'},
   {id:'dashboard',      label:'Dashboard',           icon:'📊',C:Dashboard},
@@ -13320,6 +13484,8 @@ const NAV=[
   {section:'Projects'},
   {id:'projects',       label:'Projects & Tasks',    icon:'🎯',C:ProjectsModule},
   {id:'assets',         label:'Asset Register',      icon:'🏢',C:AssetsModule},
+  {section:'Logistics'},
+  {id:'logistics',      label:'Logistics Jobs',      icon:'🚚',C:LogisticsModule},
   {section:'Smart Reports'},
   {id:'aging-buckets',  label:'Customer Aging',      icon:'⏰',C:CustomerAgingReport},
   {id:'reorder',        label:'Reorder Suggestions', icon:'🔔',C:ReorderSuggestions},
